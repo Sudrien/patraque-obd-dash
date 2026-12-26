@@ -53,6 +53,27 @@ static void words() {
     CHECK(is({"7DA 10 09 62 1F 9A 07 00 31", "7DA 21 80 80 0E 00 00 00 00"}, 198, 1.4) && is({"7DA1009621F9A070031", "7DA21C07FF000000000"}, 199, -1.6), "a 2017's");
     CHECK(is({"7DA1009621F9A0E002E", "7DA2180015600000000"}, 186, 34.2), "a 2020's");
     CHECK(!obd::battery_of({"7DA1009621F9A07002D"}) && !obd::battery_of({"7DA1009621F9A07002D", "7EB2180845F00000000"}) && !obd::battery_of({"NO DATA"}), "half an answer");
+    /* The temperatures of a 2016 in OBDb, there 34.8 and 37.8 F at the ends. */
+    const auto t = obd::temperatures_of({"7DA100962181433E137", "7DA21F3358C00000000"});
+    CHECK(t.size() == 3 && std::fabs(t[0] * 1.8 + 32 - 34.816) < 0.3 && std::fabs(t[2] * 1.8 + 32 - 37.8) < 1.5, "temperatures: %zu, %.2f %.2f", t.size(), t.empty() ? 0 : t[0], t.empty() ? 0 : t.back());
+    CHECK(obd::replies({"7DA 10 0A 62 18 09 01 02 03", "7DA 22 04 05 06 07 08 09 0A"}).empty(), "a frame is missing, and it is read");
+    /* More than 15 frames, so that their number goes round. */
+    std::string cells = "621816";
+    for (int i = 0; i < 56; i++) cells += "C03" + std::string(1, "0123456789ABCDEF"[i % 16]);
+    std::vector<std::string> l;
+    for (std::string f = framed("7DA", cells); !f.empty();) { const auto e = f.find('\r'); l.push_back(f.substr(0, e)); f = e == std::string::npos ? "" : f.substr(e + 1); }
+    const auto c56 = obd::cells_of(l);
+    CHECK(c56.size() == 56 && std::fabs(c56[55] - 0xC037 * 0.000076) < 1e-9, "%zu cells", c56.size());
+
+    bool there = false;
+    auto d = obd::troubles_of({"7E8 04 43 01 04 01", "7EA 02 43 00"}, there);
+    CHECK(there && d.size() == 1 && d[0].code == "P0401" && d[0].from == "7E8", "a stored code");
+    d = obd::troubles_of({"7E8 10 08 43 03 01 71 C1 00", "7E8 21 9A 13 00 00 00 00 00"}, there);
+    CHECK(d.size() == 3 && d[0].code == "P0171" && d[1].code == "U0100" && d[2].code == "B1A13", "of three kinds");
+    d = obd::troubles_of({"7DA 10 0A 59 03 0A 80 1D 01", "7DA 21 0A 80 1D 02 00 00 00"}, there);
+    CHECK(there && d.size() == 1 && d[0].code == "P0A80-1D" && !obd::trouble_name(d[0].code).empty(), "the hybrid's");
+    CHECK(obd::troubles_of({"7DA 02 59 03"}, there).empty() && there, "none, and said so");
+    CHECK(obd::troubles_of({"NO DATA"}, there).empty() && !there && obd::troubles_of({"7DA 03 7F 19 11"}, there).empty() && !there, "no answer is taken for none");
     CHECK(obd::meaning("7DA 03 7F 21 11") == "refused: service not supported" && obd::meaning("7DA037F2111") == obd::meaning("7DA 03 7F 21 11"), "%s", obd::meaning("7DA 03 7F 21 11").c_str());
     CHECK(obd::meaning("7E8 03 41 05 7F").empty(), "a value of 7F");
 }
@@ -76,11 +97,14 @@ static void talk() {
         bool charge = false, volts = false, refused = false;
         for (const auto& l : s.lines(v)) {
             charge |= l.text.find("60.0%") != std::string::npos;
-            volts |= l.text == "hybrid battery 188.0 V, 4.2 A?";
+            volts |= l.text == "hybrid battery 188.0 V, 4.2 A";
             refused |= l.text == "refused: service not supported";
         }
         CHECK(charge && volts && refused, "the hybrid's answers");
         CHECK(s.lines(v).empty(), "lines that have not changed");
+        uint64_t n = 0;
+        CHECK(obd::blocks_of(s.answer("7D2", "221809", n)).size() == 14 && n, "blocks");
+        CHECK(s.answer("7DF", "221809", n).empty() && !n, "an answer under another header");
         std::ifstream f(s.log_path());
         std::stringstream all;
         all << f.rdbuf();

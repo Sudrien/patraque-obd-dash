@@ -1,10 +1,10 @@
 # Patraque
 
 An OBD-II dash for the M5Stack CardputerZero and a Classic Bluetooth ELM327.
-So far it pairs, connects, and has a console that only reads. Gauges come
-next. Not yet tried on a board, or in a car.
+It shows the hybrid battery of a 2016 Prius, reads trouble codes, and has a
+console; it only reads. Not yet tried on a board, or in a car.
 
-![Home](screenshots/home.png) ![Adapters](screenshots/adapters.png) ![PIN](screenshots/pin.png) ![Console](screenshots/console.png)
+![Home](screenshots/home.png) ![Adapters](screenshots/adapters.png) ![PIN](screenshots/pin.png) ![Battery](screenshots/battery.png) ![Codes](screenshots/codes.png) ![Console](screenshots/console.png)
 
 *Pictures from the PC build, with a pretend adapter; network, battery and values are made up.*
 
@@ -25,6 +25,23 @@ the car. An adapter with a silent car usually means that the car is not on.
 
 BLE adapters are not supported.
 
+## Hybrid battery
+
+Charge, volts and amps, and a bar for each block (NiMH) or cell (lithium): which
+a 2016 Prius has depends on its trim, and the one that answers is shown. The bars
+do not begin at 0, so small differences are seen; the lowest is amber, as one
+always is. It tells more under load than standing still. The resistance is the
+car's own number, without a unit. What has a ? is not certain, and whether the
+amps are above 0 when charging is not known yet.
+
+It asks for as long as the page is open, all in the log.
+
+## Trouble codes
+
+Stored, pending and permanent codes of every ECU (`03`, `07`, `0A`), and the
+hybrid system's own (`1903` at 7D2). *No answer* is not *none*. It does not clear
+them.
+
 ## Console
 
 Hex, as `010C`, or an AT command. Fn and up or down is what was typed before,
@@ -37,7 +54,7 @@ codes (04), or control or write anything. The list is in `src/obd/elm.cpp`.
 All that is sent and answered is in `~/patraque/<date>-<time>.log`. If you ask
 for the VIN (`0902`), it is in there too: look before you share one.
 
-*Try the 2016 Prius reads* asks a few standard values, then the
+Tab asks a few standard values, then the
 hybrid battery's from the hybrid control ECU, header 7D2, which answers at 7DA.
 Do it parked, in Ready.
 
@@ -47,10 +64,15 @@ Do it parked, in Ready.
 | `221F9A` | volts and amps |
 | `22106C` | the highest and lowest charge |
 | `221814`, `221802` | temperatures, fan |
+| `221809` or `221816` | volts of each block, or cell |
+| `22181B`, `22180D` | resistance of each, spread of charge |
+| `221807`, `221002` | limits, probably; 12 V battery |
 
 These are from [OBDb](https://github.com/OBDb/Toyota-Prius) (CC BY-SA 4.0), which
-has a 2016 Prius answering each. Its reading of the amps does not fit that
-year's answers, so ours is another, and has a ? until a car has shown it right.
+has a 2016 Prius answering the first five and `221002`. The others are asked by the
+Dr. Prius app of this generation. OBDb's reading of the amps does not fit that
+year's answers, so ours is
+another, and Dr. Prius has the same.
 
 ## Build
 

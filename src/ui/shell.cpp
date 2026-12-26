@@ -2,6 +2,7 @@
 #include "shell.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 
@@ -20,6 +21,7 @@ using platform::BtPrompt;
 
 constexpr uint32_t kRetryMs = 10000, kSaidMs = 5000, kLookMs = 2000;
 constexpr int kRowHeight = 18, kLineHeight = 15;
+constexpr int kChartTop = 56, kChartHeight = 46, kChartWidth = 308;
 
 lv_obj_t* box(lv_obj_t* on, int x, int y, int w, int h, uint32_t colour) {
     lv_obj_t* o = lv_obj_create(on);
@@ -34,7 +36,7 @@ lv_obj_t* box(lv_obj_t* on, int x, int y, int w, int h, uint32_t colour) {
 lv_obj_t* label(lv_obj_t* on, int x, int y, int w, int size, uint32_t colour, lv_text_align_t align = LV_TEXT_ALIGN_LEFT) {
     lv_obj_t* o = lv_label_create(on);
     lv_obj_set_pos(o, x, y);
-    lv_obj_set_size(o, w, size + 4);
+    lv_obj_set_size(o, w, size + size / 3 + 2);
     lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_style_text_font(o, font(size), 0);
     lv_obj_set_style_text_color(o, lv_color_hex(colour), 0);
@@ -100,6 +102,14 @@ Shell::Shell(platform::Bluetooth& bt, obd::Session& session) : bt_(bt), session_
         value_[i] = label(s, 150, y + 1, 164, 12, kDim, LV_TEXT_ALIGN_RIGHT);
     }
     for (int i = 0; i < kConsoleRows; i++) line_[i] = label(s, 6, kTitleHeight + i * kLineHeight, 308, 12, kText);
+    charge_ = label(s, 6, 20, 110, 22, kLit);
+    volts_ = label(s, 106, 24, 100, 18, kText, LV_TEXT_ALIGN_RIGHT);
+    amps_ = label(s, 210, 24, 104, 18, kText, LV_TEXT_ALIGN_RIGHT);
+    chart_ = box(s, 6, kChartTop, kChartWidth, kChartHeight, kBlack);
+    for (auto& b : bars_) b = box(chart_, 0, 0, 2, 3, kLit);
+    blocks_ = label(s, 6, 104, 308, 12, kText);
+    more_ = label(s, 6, 121, 308, 12, kDim);
+    more2_ = label(s, 6, 138, 308, 12, kDim);
     input_ = label(s, 6, 141, 308, 12, kLit);
     hint_ = label(s, 6, 156, 308, 10, kDim);
     over_ = box(s, 10, 22, 300, 126, kCard);
@@ -131,9 +141,9 @@ std::vector<Shell::Row> Shell::rows() const {
         std::string name = saved_.empty() ? "choose one" : saved_;
         for (const auto& d : state_.devices) if (!saved_.empty() && d.address == saved_) name = d.name;
         v.push_back({"Adapter", name, kDim});
+        v.push_back({"Hybrid battery", "", kDim});
+        v.push_back({"Trouble codes", "", kDim});
         v.push_back({"Console", session_.waiting() ? std::to_string(session_.waiting()) + " waiting" : "", kDim});
-        v.push_back({"Try the 2016 Prius reads", "", kDim});
-        v.push_back({"Check again", "", kDim});
         /* What works, in the order that it has to: the first that does not is
          * where the trouble is. */
         const auto& h = health_;
@@ -161,11 +171,26 @@ std::vector<Shell::Row> Shell::rows() const {
         v.push_back({"  Address", d ? d->address : "", kDim});
         v.push_back({"  Serial port", d && d->serial ? "yes" : "has not said", kDim});
     }
+    if (page_ == Page::Codes) {
+        v.push_back({"Read again", !health_.linked ? "not connected" : session_.waiting() ? "reading" : LV_SYMBOL_RIGHT, session_.waiting() ? kLit : kDim});
+        static const struct { const char *header, *command, *name, *kind; } k[] = {
+            {"7DF", "03", "Stored", "stored"}, {"7DF", "07", "Pending", "pending"}, {"7DF", "0A", "Permanent", "permanent"}, {"7D2", "1903", "Hybrid system", "hybrid"}};
+        for (const auto& x : k) {
+            uint64_t n = 0;
+            bool answered = false;
+            const auto t = obd::troubles_of(session_.answer(x.header, x.command, n), answered);
+            if (n <= codes_from_) v.push_back({x.name, session_.waiting() ? "..." : "not asked", kDim});
+            else if (!answered) v.push_back({x.name, "no answer", kWarn});
+            else if (t.empty()) v.push_back({x.name, "none", kLit});
+            else for (const auto& c : t) v.push_back({c.code + "  " + obd::trouble_name(c.code), x.kind, kWarn});
+        }
+    }
     return v;
 }
 
 void Shell::open(Page p) {
     if (page_ == Page::Adapters && p != Page::Adapters && state_.searching) bt_.search(false);
+    if (page_ == Page::Battery && p != Page::Battery) ask_everyone();
     page_ = p;
     cursor_ = 0;
     platform::set_text_entry(p == Page::Console);
@@ -184,15 +209,17 @@ void Shell::go(const std::string& path, bool pair) {
 void Shell::enter() {
     if (page_ == Page::Home) {
         if (cursor_ == 0) return open(Page::Adapters);
-        if (cursor_ == 1) return open(Page::Console);
+        if (cursor_ == 3) return open(Page::Console);
         if (!health_.linked) return say("No adapter is connected");
-        if (cursor_ == 2) {
-            if (session_.waiting()) return say("Wait for the last ones");
-            for (const auto& c : obd::prius_reads()) session_.send(c);
-            open(Page::Console);
-        } else if (cursor_ == 3) {
-            session_.check();
+        if (cursor_ == 1) {
+            open(Page::Battery);
+            rounds_ = 0;
+        } else if (cursor_ == 2) {
+            open(Page::Codes);
+            ask_codes();
         }
+    } else if (page_ == Page::Codes) {
+        if (cursor_ == 0 && !session_.waiting()) ask_codes();
     } else if (page_ == Page::Adapters) {
         if (cursor_ == 0) return bt_.power(!state_.powered);
         if (cursor_ == 1) return bt_.search(!state_.searching);
@@ -222,6 +249,40 @@ void Shell::enter() {
     }
 }
 
+void Shell::ask_everyone() { for (const char* c : {"ATSH7DF", "ATCRA", "ATAR"}) session_.send(c); }
+
+/* Volts, amps and charge each time, and what changes slowly now and then. All
+ * of it goes in the log, so a drive with this page open is one to look at. */
+void Shell::ask_battery() {
+    if (!health_.linked || !health_.checked || session_.waiting()) return;
+    if (rounds_ == 0) for (const char* c : {"ATSH7D2", "ATCRA7DA"}) session_.send(c);
+    for (const char* c : {"221F9A", "221F5B"}) session_.send(c);
+    /* One kind of battery has blocks, the other cells: the one that answered. */
+    uint64_t n = 0;
+    const bool cells = !obd::cells_of(session_.answer("7D2", "221816", n)).empty();
+    const bool blocks = !obd::blocks_of(session_.answer("7D2", "221809", n)).empty();
+    if (blocks || rounds_ == 0) session_.send("221809");
+    if (!blocks && (cells || rounds_ <= 1)) session_.send("221816");
+    if (rounds_ % 10 == 0) for (const char* c : {"221814", "22181B", "22180D", "221002"}) session_.send(c);
+    rounds_++;
+}
+
+void Shell::ask_codes() {
+    /* The number of the last answer yet, to know the new ones from old. */
+    codes_from_ = 0;
+    for (const char* c : {"03", "07", "0A"}) {
+        uint64_t n = 0;
+        session_.answer("7DF", c, n);
+        codes_from_ = std::max(codes_from_, n);
+    }
+    uint64_t n = 0;
+    session_.answer("7D2", "1903", n);
+    codes_from_ = std::max(codes_from_, n);
+    ask_everyone();
+    for (const char* c : {"03", "07", "0A", "ATSH7D2", "ATCRA7DA", "1903"}) session_.send(c);
+    ask_everyone();
+}
+
 /* The car's plug has no power until the car is on, or the adapter was left at
  * home: one try in ten seconds, and nothing said of those that fail. */
 void Shell::keep_connected() {
@@ -239,6 +300,10 @@ void Shell::tick() {
     state_ = bt_.state();
     health_ = session_.health();
     if (lv_tick_get() >= next_look_) look_at_device();
+    if (page_ == Page::Battery) {
+        if (!health_.linked) rounds_ = 0;       /* and from the header, when it is back */
+        ask_battery();
+    }
     std::string why;
     const BtNote n = bt_.take_note(why);
     if (n == BtNote::Connected && !by_itself_) {
@@ -294,7 +359,7 @@ void Shell::look_at_device() {
 }
 
 void Shell::draw() {
-    static const char* const kTitles[] = {"Patraque", "Adapters", "", "Console"};
+    static const char* const kTitles[] = {"Patraque", "Adapters", "", "Console", "Hybrid battery", "Trouble codes"};
     const auto* d = device(at_);
     set(title_, page_ == Page::Device && d ? d->name : kTitles[static_cast<int>(page_)]);
     draw_header();
@@ -304,20 +369,23 @@ void Shell::draw() {
     cursor_ = std::clamp(cursor_, 0, std::max(0, pick - 1));
     const int first = std::clamp(cursor_ - kRows + 2, 0, std::max(0, count - kRows));
     for (int i = 0; i < kRows; i++) {
-        const bool there = page_ != Page::Console && first + i < count;
+        const bool there = first + i < count;
         show(bar_[i], there && first + i == cursor_);
         show(text_[i], there);
         show(value_[i], there);
         if (!there) continue;
         const Row& r = v[static_cast<size_t>(first + i)];
+        lv_obj_set_width(text_[i], page_ == Page::Codes ? 236 : 186);
         set(text_[i], r.text);
         set(value_[i], r.value);
         lv_obj_set_style_text_color(value_[i], lv_color_hex(r.colour), 0);
     }
     draw_console();
+    draw_battery();
     draw_prompt();
-    set(hint_, !said_.empty() ? said_ : page_ == Page::Console ? "Enter send   Fn+arrows history, scroll   Esc back"
-               : page_ == Page::Home ? "F X move   Enter open   hold Esc to quit" : "F X move   Enter choose   Esc back");
+    set(hint_, !said_.empty() ? said_ : page_ == Page::Console ? "Enter send   Tab Prius reads   Fn+arrows history   Esc"
+               : page_ == Page::Battery ? "Read only, and in the log   Esc back"
+               : page_ == Page::Home ? "F X move   Enter open   R check again   hold Esc to quit" : "F X move   Enter choose   Esc back");
     lv_obj_set_style_text_color(hint_, lv_color_hex(said_.empty() ? kDim : kWarn), 0);
 }
 
@@ -341,6 +409,78 @@ void Shell::draw_console() {
         lv_obj_set_style_text_color(line_[i], lv_color_hex(l.kind == obd::Line::Sent ? kLit : l.kind == obd::Line::Note ? kWarn : kText), 0);
     }
     if (on) set(input_, "> " + command_ + "_");
+}
+
+void Shell::draw_battery() {
+    const bool on = page_ == Page::Battery;
+    for (lv_obj_t* o : {charge_, volts_, amps_, chart_, blocks_, more_, more2_}) show(o, on);
+    if (!on) return;
+    uint64_t n = 0;
+    const auto of = [&](const char* c) { return session_.answer("7D2", c, n); };
+    char b[96];
+    std::string charge = "--%";
+    for (const auto& l : of("221F5B")) if (const auto c = obd::charge_of(l)) {
+        std::snprintf(b, sizeof b, "%.1f%%", *c);
+        charge = b;
+    }
+    set(charge_, charge);
+    const auto now = obd::battery_of(of("221F9A"));
+    std::snprintf(b, sizeof b, now ? "%.1f V" : "-- V", now ? now->volts : 0.0);
+    set(volts_, b);
+    std::snprintf(b, sizeof b, now ? "%.1f A" : "-- A", now ? now->amps : 0.0);
+    set(amps_, b);
+
+    auto v = obd::blocks_of(of("221809"));
+    const bool cells = v.empty();
+    if (cells) v = obd::cells_of(of("221816"));
+    if (v.size() > kBars) v.resize(kBars);
+    const int count = static_cast<int>(v.size());
+    const auto low = std::min_element(v.begin(), v.end()), high = std::max_element(v.begin(), v.end());
+    /* The difference is what matters, so the bars do not begin at 0; and not
+     * less than this from top to bottom, or noise would look like a fault. */
+    const double least = cells ? 0.1 : 1.0;
+    const double range = count ? std::max(least, (*high - *low) * 1.25) : 1, foot = count ? *high - range : 0;
+    const int step = count ? kChartWidth / count : 1;
+    for (int i = 0; i < kBars; i++) {
+        show(bars_[i], i < count);
+        if (i >= count) continue;
+        const double at = v[static_cast<size_t>(i)];
+        const int h = std::clamp(static_cast<int>(std::lround((at - foot) / range * (kChartHeight - 4))) + 3, 3, kChartHeight);
+        lv_obj_set_pos(bars_[i], i * step, kChartHeight - h);
+        lv_obj_set_size(bars_[i], std::max(2, step - (step > 4 ? 2 : 1)), h);
+        lv_obj_set_style_bg_color(bars_[i], lv_color_hex(i == low - v.begin() ? kWarn : kLit), 0);
+    }
+    if (count) {
+        std::snprintf(b, sizeof b, cells ? "%d cells  %.3f to %.3f V  lowest #%d" : "%d blocks  %.2f to %.2f V  lowest #%d", count, *low, *high,
+                      static_cast<int>(low - v.begin()) + 1);
+        set(blocks_, b);
+    } else {
+        set(blocks_, !health_.linked ? "Not connected" : rounds_ > 2 ? "The car gives no block or cell voltages" : "Asking");
+    }
+
+    std::string s;
+    const auto t = obd::temperatures_of(of("221814"));
+    for (size_t i = 0; i < t.size() && i < 6; i++) {
+        std::snprintf(b, sizeof b, i ? " %.0f" : "%.0f", t[i]);
+        s += b;
+    }
+    if (!s.empty()) s += " \u00b0C";
+    if (const auto d = obd::value_of(of("22180D"), 0x180D); !d.empty()) {
+        std::snprintf(b, sizeof b, "%scharge spread %.1f%%?", s.empty() ? "" : "   ", d[0] / 2.0);
+        s += b;
+    }
+    set(more_, s);
+    s.clear();
+    if (const auto r = obd::value_of(of("22181B"), 0x181B); !r.empty()) {
+        const auto [least_r, most] = std::minmax_element(r.begin(), r.end());
+        std::snprintf(b, sizeof b, "resistance %d to %d, highest #%d   ", *least_r, *most, static_cast<int>(most - r.begin()) + 1);
+        s = b;
+    }
+    if (const auto a = obd::value_of(of("221002"), 0x1002); a.size() >= 2) {
+        std::snprintf(b, sizeof b, "12 V: %.1f V", (a[0] << 8 | a[1]) * 0.00122);
+        s += b;
+    }
+    set(more2_, s);
 }
 
 void Shell::draw_prompt() {
@@ -376,13 +516,18 @@ void Shell::prompt_key(uint32_t k) {
 void Shell::console_key(uint32_t k) {
     if (k == LV_KEY_ESC) {
         open(Page::Home);
-        cursor_ = 1;
+        cursor_ = 3;
     } else if (k == LV_KEY_ENTER) {
         if (command_.empty()) return;
         if (const auto why = session_.send(command_); !why.empty()) return say(why);
         if (history_.empty() || history_.back() != command_) history_.push_back(command_);
         recall_ = history_.size();
         command_.clear();
+        back_ = 0;
+    } else if (k == LV_KEY_NEXT) {
+        if (!health_.linked) return say("No adapter is connected");
+        if (session_.waiting()) return say("Wait for the last ones");
+        for (const auto& c : obd::prius_reads()) session_.send(c);
         back_ = 0;
     } else if (k == LV_KEY_BACKSPACE) {
         if (!command_.empty()) command_.pop_back();
@@ -415,6 +560,8 @@ void Shell::key(uint32_t k, bool held) {
             const size_t i = static_cast<size_t>(cursor_ - 2);
             at_ = cursor_ >= 2 && i < state_.devices.size() ? state_.devices[i].path : "";
         }
+    } else if (page_ == Page::Home && k == 'r') {
+        session_.check();
     } else if (k == LV_KEY_ENTER) {
         enter();
     } else if (k == LV_KEY_ESC || k == LV_KEY_BACKSPACE) {

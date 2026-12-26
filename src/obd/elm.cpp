@@ -81,36 +81,124 @@ std::optional<double> charge_of(const std::string& line) {
     return static_cast<double>(std::strtoul(s.substr(i + 6, 2).c_str(), nullptr, 16)) * 100.0 / 255.0;
 }
 
-std::optional<Battery> battery_of(const std::vector<std::string>& lines) {
-    /* <7DA> 10 09 62 1F 9A 07 VV VV, <7DA> 21 VV AA AA: the bytes after the
-     * frame's own, of the ECU that began. */
-    std::string all, from;
+std::vector<Reply> replies(const std::vector<std::string>& lines) {
+    struct Part { Reply r; size_t want; int next; };
+    std::vector<Part> parts;
     for (const auto& l : lines) {
         const std::string s = squeezed(l);
-        if (!hex(s) || s.size() < 7) continue;
-        if (s.compare(3, 2, "10") == 0) {
-            from = s.substr(0, 3);
-            all = s.substr(7);
-        } else if (!from.empty() && s.compare(0, 5, from + "21") == 0) {
-            all += s.substr(5);
+        if (!hex(s) || s.size() < 5 || s.size() % 2 == 0) continue;     /* 3 digits, then bytes */
+        const std::string from = s.substr(0, 3);
+        std::vector<uint8_t> b;
+        for (size_t i = 3; i < s.size(); i += 2) b.push_back(static_cast<uint8_t>(std::strtoul(s.substr(i, 2).c_str(), nullptr, 16)));
+        const int kind = b[0] >> 4, low = b[0] & 15;
+        if (kind == 0) {
+            parts.push_back({{from, {b.begin() + 1, b.end()}}, static_cast<size_t>(low), 0});
+        } else if (kind == 1 && b.size() > 2) {
+            parts.push_back({{from, {b.begin() + 2, b.end()}}, static_cast<size_t>(low << 8 | b[1]), 1});
+        } else if (kind == 2) {
+            /* The next of that ECU's last. One missing, and the rest would be
+             * read in the wrong places. */
+            for (auto p = parts.rbegin(); p != parts.rend(); ++p) {
+                if (p->r.from != from) continue;
+                if (p->next == low) {
+                    p->r.bytes.insert(p->r.bytes.end(), b.begin() + 1, b.end());
+                    p->next = (low + 1) & 15;
+                } else {
+                    p->next = -1;
+                }
+                break;
+            }
         }
     }
-    /* 62 1F 9A, a byte of flags, a 0, two of volts, two of amps. */
-    if (all.compare(0, 6, "621F9A") != 0 || all.size() < 18) return std::nullopt;
-    const auto word = [&](size_t at) { return static_cast<int>(std::strtoul(all.substr(at, 4).c_str(), nullptr, 16)); };
-    /* The amps have 8000 for none in the 2016 and 2017 cars' answers in OBDb,
-     * whose own reading gives those thousands of amps. Later cars, with 0E for
-     * 07 in the flags, have a signed number. */
-    const int a = word(14);
-    const double amps = all.compare(6, 2, "07") == 0 ? a - 0x8000 : static_cast<int16_t>(a);
-    return Battery{word(10) / 64.0, amps / 10.0};
+    std::vector<Reply> v;
+    for (auto& p : parts) {
+        if (!p.want || p.next < 0 || p.r.bytes.size() < p.want) continue;
+        p.r.bytes.resize(p.want);           /* the last frame is filled up */
+        v.push_back(std::move(p.r));
+    }
+    return v;
+}
+
+std::vector<uint8_t> value_of(const std::vector<std::string>& lines, uint16_t what) {
+    for (const auto& r : replies(lines)) {
+        const auto& b = r.bytes;
+        if (b.size() > 3 && b[0] == 0x62 && (b[1] << 8 | b[2]) == what) return {b.begin() + 3, b.end()};
+    }
+    return {};
+}
+
+namespace {
+std::vector<double> words(const std::vector<uint8_t>& b, double times, double plus = 0) {
+    std::vector<double> v;
+    for (size_t i = 0; i + 1 < b.size(); i += 2) v.push_back((b[i] << 8 | b[i + 1]) * times + plus);
+    return v;
+}
+} // namespace
+
+std::vector<double> blocks_of(const std::vector<std::string>& lines) { return words(value_of(lines, 0x1809), 0.00122); }
+std::vector<double> cells_of(const std::vector<std::string>& lines) { return words(value_of(lines, 0x1816), 0.000076); }
+std::vector<double> temperatures_of(const std::vector<std::string>& lines) { return words(value_of(lines, 0x1814), 255.0 / 65535, -50); }
+
+std::optional<Battery> battery_of(const std::vector<std::string>& lines) {
+    /* A byte of flags, a 0, two of volts, two of amps. */
+    const auto b = value_of(lines, 0x1F9A);
+    if (b.size() < 6) return std::nullopt;
+    /* 8000 is no amps in the 2016 and 2017 cars' answers in OBDb, and 0 in later
+     * cars'. No Prius has 1638 A, so which it is can be seen from the number. */
+    int a = b[4] << 8 | b[5];
+    if (a > 0x4000 && a < 0xc000) a -= 0x8000;
+    else if (a >= 0xc000) a -= 0x10000;
+    return Battery{(b[2] << 8 | b[3]) / 64.0, a / 10.0};
+}
+
+std::vector<Trouble> troubles_of(const std::vector<std::string>& lines, bool& answered) {
+    std::vector<Trouble> v;
+    answered = false;
+    const auto add = [&](const Reply& r, size_t at, bool how) {
+        const uint8_t hi = r.bytes[at], lo = r.bytes[at + 1];
+        if (!hi && !lo) return;
+        char s[16];
+        std::snprintf(s, sizeof s, "%c%d%X%02X", "PCBU"[hi >> 6], hi >> 4 & 3, hi & 15, lo);
+        std::string code = s;
+        if (how && r.bytes[at + 2]) {
+            std::snprintf(s, sizeof s, "-%02X", r.bytes[at + 2]);
+            code += s;
+        }
+        /* 1903 has one for each time that it was recorded. */
+        if (std::none_of(v.begin(), v.end(), [&](const Trouble& t) { return t.code == code && t.from == r.from; })) v.push_back({code, r.from});
+    };
+    for (const auto& r : replies(lines)) {
+        const auto& b = r.bytes;
+        if (b[0] == 0x43 || b[0] == 0x47 || b[0] == 0x4a) {
+            /* How many, then two bytes each. */
+            answered = true;
+            for (size_t i = 2; i + 1 < b.size(); i += 2) add(r, i, false);
+        } else if (b.size() >= 2 && b[0] == 0x59 && b[1] == 0x03) {
+            /* Three bytes of code and one of record each (ISO 14229). */
+            answered = true;
+            for (size_t i = 2; i + 3 < b.size(); i += 4) add(r, i, true);
+        }
+    }
+    return v;
+}
+
+std::string trouble_name(const std::string& code) {
+    static const struct { const char *code, *name; } k[] = {
+        {"P0A80", "replace hybrid battery"}, {"P0A7F", "hybrid battery worn"}, {"P0A0F", "engine did not start"},
+        {"P0A1F", "battery energy control"}, {"P0A93", "inverter cooling"}, {"P0A94", "DC/DC converter"},
+        {"P0A82", "battery cooling fan"}, {"P0AA6", "high voltage isolation"}, {"P0300", "misfire"}, {"P0301", "misfire, cylinder 1"},
+        {"P0302", "misfire, cylinder 2"}, {"P0303", "misfire, cylinder 3"}, {"P0304", "misfire, cylinder 4"},
+        {"P0401", "EGR flow too low"}, {"P0420", "catalyst"}, {"P0171", "mixture too lean"}, {"P0128", "thermostat"},
+    };
+    for (const auto& x : k) if (code.compare(0, 5, x.code) == 0) return x.name;
+    return "";
 }
 
 std::string meaning(const std::vector<std::string>& lines) {
     const auto b = battery_of(lines);
     if (!b) return "";
     char s[64];
-    std::snprintf(s, sizeof s, "hybrid battery %.1f V, %.1f A?", b->volts, b->amps);
+    std::snprintf(s, sizeof s, "hybrid battery %.1f V, %.1f A", b->volts, b->amps);
     return s;
 }
 
@@ -141,6 +229,8 @@ const std::vector<std::string>& prius_reads() {
          * at its own number and 8. Charge, volts and amps, the charge's
          * highest and lowest, temperatures, fan; and ScanGauge's charge. */
         "ATSH7D2", "ATCRA7DA", "221F5B", "221F9A", "22106C", "221814", "221802", "227A76",
+        /* Dr. Prius's: blocks, or cells, their resistance, spread, limits, 12 V. */
+        "221809", "221816", "22181B", "22180D", "221807", "221002", "1903",
         "ATSH7DF", "ATCRA", "ATAR", "0100",
     };
     return v;

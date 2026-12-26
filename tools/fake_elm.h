@@ -6,11 +6,35 @@
  */
 #pragma once
 
+#include <cstdio>
 #include <map>
 #include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+
+/* An answer as frames, the way the adapter gives them with headers on. */
+inline std::string framed(const std::string& from, const std::string& hex) {
+    const size_t n = hex.size() / 2;
+    char b[24];
+    std::string bytes, r;
+    if (n < 8) {
+        std::snprintf(b, sizeof b, "%02zX", n);
+        bytes = b + hex;
+    } else {
+        std::snprintf(b, sizeof b, "1%03zX", n);
+        bytes = b + hex.substr(0, 12);
+        for (size_t at = 12, i = 1; at < hex.size(); at += 14, i++) {
+            std::snprintf(b, sizeof b, "2%zX", i & 15);
+            bytes += b + (hex.substr(at, 14) + "00000000000000").substr(0, 14);
+        }
+    }
+    for (size_t i = 0; i < bytes.size(); i += 2) {
+        if (i % 16 == 0) r += (i ? "\r" : "") + from;
+        r += " " + bytes.substr(i, 2);
+    }
+    return r;
+}
 
 /* Returns the end for the app. `awake`: the car is on. */
 inline int fake_elm(bool awake = true) {
@@ -28,8 +52,13 @@ inline int fake_elm(bool awake = true) {
             static const std::map<std::string, std::string> car = {
                 {"7DF 0100", "SEARCHING...\r7E8 06 41 00 BE 3F A8 13"}, {"7DF 0120", "7E8 06 41 20 90 15 F0 15"},
                 {"7DF 010C", "7E8 04 41 0C 00 00"}, {"7DF 010D", "7E8 03 41 0D 00"}, {"7DF 0105", "7E8 03 41 05 5A"},
-                {"7DF 03", "7E8 02 43 00"}, {"7D2 221F5B", "7DA 04 62 1F 5B 99"},
+                {"7DF 03", "7E8 04 43 01 04 01\r7EA 02 43 00"}, {"7D2 221F5B", "7DA 04 62 1F 5B 99"},
                 {"7D2 221F9A", "7DA 10 09 62 1F 9A 07 00 2F\r7DA 21 00 80 2A 00 00 00 00"}, {"7D2 2101", "7DA 03 7F 21 11"},
+                {"7D2 221809", framed("7DA", "6218092E1E2E162E252DE02E102E1A2D5A2E122E0F2E1C2E212E172DF82E05")},
+                {"7D2 221816", "7DA 03 7F 22 31"}, {"7D2 221814", framed("7DA", "6218144C804DA04B60")},
+                {"7D2 22181B", framed("7DA", "62181B1314131313141913131413131414")}, {"7D2 22180D", framed("7DA", "62180D03")},
+                {"7D2 221002", framed("7DA", "6210022D6F")}, {"7DF 07", "7E8 02 47 00"},
+                {"7D2 1903", framed("7DA", "59030A801D010A801D02")},
             };
             if (k == "ATZ") { echo = true; header = "7DF"; say(std::string("\0\r\rELM327 v1.5", 14)); }
             else if (k == "ATE0") { echo = false; say("OK"); }

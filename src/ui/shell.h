@@ -24,9 +24,9 @@ public:
     bool quitting() const { return quit_; }
 
 private:
-    enum class Page { Home, Adapters, Device, Console };
+    enum class Page { Home, Adapters, Device, Console, Battery, Codes };
     struct Row { std::string text, value; uint32_t colour; };
-    static constexpr int kRows = 7, kConsoleRows = 8;
+    static constexpr int kRows = 7, kConsoleRows = 8, kBars = 64;
 
     std::vector<Row> rows() const;
     void open(Page p);
@@ -36,6 +36,10 @@ private:
     void look_at_device();
     void draw_console();
     void draw_prompt();
+    void draw_battery();
+    void ask_battery();         /* what the page shows, again */
+    void ask_codes();
+    void ask_everyone();        /* the adapter back from one ECU to all */
     void prompt_key(uint32_t k);
     void console_key(uint32_t k);
     void say(const std::string& s);
@@ -63,12 +67,15 @@ private:
     std::vector<obd::Line> lines_;
     uint64_t version_ = 0;
     int back_ = 0;              /* lines up from the last */
+    uint32_t rounds_ = 0;       /* of the battery page's questions */
+    uint64_t codes_from_ = 0;   /* answers after this one are the codes page's */
     std::string command_;
     std::vector<std::string> history_;
     size_t recall_ = 0;
 
     lv_obj_t *title_, *obd_, *ethernet_, *wifi_, *wifi_bars_[4], *time_, *battery_, *hint_, *input_, *over_, *over_text_;
     lv_obj_t *bar_[kRows], *text_[kRows], *value_[kRows], *line_[kConsoleRows];
+    lv_obj_t *charge_, *volts_, *amps_, *chart_, *bars_[kBars], *blocks_, *more_, *more2_;
 };
 
 } // namespace ui

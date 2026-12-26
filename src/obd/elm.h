@@ -6,6 +6,7 @@
  */
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +39,31 @@ struct Battery { double volts, amps; };
 std::optional<Battery> battery_of(const std::vector<std::string>& lines);
 /* What a whole answer says, where a line of it does not; else "". */
 std::string meaning(const std::vector<std::string>& lines);
+
+/* An answer's bytes, put together from its frames, by the ECU that sent them;
+ * headers are on (ATH1). One that is not whole is left out. */
+struct Reply {
+    std::string from;               /* "7DA" */
+    std::vector<uint8_t> bytes;     /* from the service on: 62 1F 5B ... */
+};
+std::vector<Reply> replies(const std::vector<std::string>& lines);
+
+/* What follows 62 and the two bytes asked for; empty if it is not there. */
+std::vector<uint8_t> value_of(const std::vector<std::string>& lines, uint16_t what);
+/* 221809, in V: the blocks of a NiMH battery. 221816, in V: a lithium one's
+ * cells. 221814, in C. */
+std::vector<double> blocks_of(const std::vector<std::string>& lines);
+std::vector<double> cells_of(const std::vector<std::string>& lines);
+std::vector<double> temperatures_of(const std::vector<std::string>& lines);
+
+struct Trouble {
+    std::string code;       /* "P0A80", and "-1D" where the ECU says how it failed */
+    std::string from;
+};
+/* From 03, 07 or 0A, or 1903. `answered`: an ECU did, if only with none. */
+std::vector<Trouble> troubles_of(const std::vector<std::string>& lines, bool& answered);
+/* A few that a Prius is known for; else "". */
+std::string trouble_name(const std::string& code);
 
 /* Reads to try on a 2016 Prius, and at the end the adapter's own ways again. */
 const std::vector<std::string>& prius_reads();

@@ -95,6 +95,13 @@ Health Session::health() const { std::lock_guard<std::mutex> l(m_); return healt
 size_t Session::waiting() const { std::lock_guard<std::mutex> l(m_); return queue_.size() + working_; }
 std::string Session::log_path() const { std::lock_guard<std::mutex> l(m_); return log_path_; }
 
+std::vector<std::string> Session::answer(const std::string& header, const std::string& command, uint64_t& serial) const {
+    std::lock_guard<std::mutex> l(m_);
+    const auto a = answers_.find(header + " " + command);
+    serial = a == answers_.end() ? 0 : a->second.serial;
+    return a == answers_.end() ? std::vector<std::string>() : a->second.lines;
+}
+
 std::vector<Line> Session::lines(uint64_t& version) const {
     std::lock_guard<std::mutex> l(m_);
     if (version == version_) return {};
@@ -182,6 +189,9 @@ bool Session::ask(int fd, const std::string& command) {
 
 void Session::take(const std::string& command, const std::vector<std::string>& got) {
     std::lock_guard<std::mutex> l(m_);
+    if (command == "ATZ" || command == "ATD" || command == "ATWS") header_ = "7DF";
+    else if (command.rfind("ATSH", 0) == 0) header_ = command.substr(4);
+    else if (command.rfind("AT", 0) != 0) answers_[header_ + " " + command] = {got, ++serial_};
     if (command == "ATZ" || command == "ATI") {
         if (const auto a = adapter_of(got); !a.empty()) health_.adapter = a;
     } else if (command == "ATRV") {
@@ -205,6 +215,7 @@ void Session::run() {
             std::swap(fd, next_fd_);
             stop_ = false;
             queue_.clear();
+            answers_.clear();
             health_ = {};
             health_.linked = fd >= 0;
             if (fd >= 0) queue_.assign(std::begin(kCheck), std::end(kCheck));
@@ -235,6 +246,7 @@ void Session::run() {
             ::close(fd);
             fd = -1;
             queue_.clear();
+            answers_.clear();
             health_ = {};
             l.unlock();
             add(Line::Note, "the adapter is gone");

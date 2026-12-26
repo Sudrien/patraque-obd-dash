@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -46,6 +47,9 @@ public:
     /* "" or why it is not sent. */
     std::string send(const std::string& command);
     void check();               /* the questions again */
+    /* The last answer to a command under a header ("7D2"), and which it is of
+     * all answers, from 1; 0 if there is none on this connection. */
+    std::vector<std::string> answer(const std::string& header, const std::string& command, uint64_t& serial) const;
 
     Health health() const;
     size_t waiting() const;     /* commands not answered yet */
@@ -66,6 +70,10 @@ private:
     std::deque<Line> lines_;
     uint64_t version_ = 0;
     Health health_;
+    struct Answer { std::vector<std::string> lines; uint64_t serial; };
+    std::map<std::string, Answer> answers_;     /* "7D2 221F5B" */
+    std::string header_ = "7DF";
+    uint64_t serial_ = 0;
     int next_fd_ = -1;
     bool drop_ = false, quit_ = false, working_ = false;
     std::atomic<bool> stop_{false};     /* the answer being waited for is not wanted */
