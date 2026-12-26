@@ -41,9 +41,18 @@ static void words() {
     CHECK(obd::car_of({"SEARCHING...", "UNABLE TO CONNECT"}) == Car::Silent && obd::car_of({"NO DATA"}) == Car::Silent, "silent");
     CHECK(obd::car_of({"CAN ERROR"}) == Car::BusError && obd::car_of({"BUS INIT: ...ERROR"}) == Car::BusError && obd::car_of({}) == Car::Unknown, "errors");
     CHECK(obd::adapter_of({"ATZ", "ELM327 v1.5"}) == "ELM327 v1.5" && obd::adapter_of({"OK"}).empty(), "its name");
-    const auto c = obd::charge_of("74F 04 62 7A 76 9E");
-    CHECK(c && std::fabs(*c - 61.96) < 0.01, "charge");
-    CHECK(obd::charge_of("74F 04 62 7A 76 FF").value_or(0) == 100.0 && !obd::charge_of("74F 03 62 7A 76") && !obd::charge_of("NO DATA"), "charge's ends");
+    const auto c = obd::charge_of("7DA04621F5B53");
+    CHECK(c && std::fabs(*c - 32.549) < 0.01, "charge");
+    CHECK(obd::charge_of("7DA 04 62 1F 5B FF").value_or(0) == 100.0 && !obd::charge_of("7DA 03 62 1F 5B") && !obd::charge_of("NO DATA"), "charge's ends");
+    /* Answers in OBDb: a 2016's, both of a 2017's, and a 2020's. */
+    const auto is = [](std::vector<std::string> l, double v, double a) {
+        const auto b = obd::battery_of(l);
+        return b && std::fabs(b->volts - v) < 0.01 && std::fabs(b->amps - a) < 0.01;
+    };
+    CHECK(is({"7DA1009621F9A07002D", "7DA2180845F00000000"}, 182, 111.9), "a 2016's battery");
+    CHECK(is({"7DA 10 09 62 1F 9A 07 00 31", "7DA 21 80 80 0E 00 00 00 00"}, 198, 1.4) && is({"7DA1009621F9A070031", "7DA21C07FF000000000"}, 199, -1.6), "a 2017's");
+    CHECK(is({"7DA1009621F9A0E002E", "7DA2180015600000000"}, 186, 34.2), "a 2020's");
+    CHECK(!obd::battery_of({"7DA1009621F9A07002D"}) && !obd::battery_of({"7DA1009621F9A07002D", "7EB2180845F00000000"}) && !obd::battery_of({"NO DATA"}), "half an answer");
     CHECK(obd::meaning("7DA 03 7F 21 11") == "refused: service not supported" && obd::meaning("7DA037F2111") == obd::meaning("7DA 03 7F 21 11"), "%s", obd::meaning("7DA 03 7F 21 11").c_str());
     CHECK(obd::meaning("7E8 03 41 05 7F").empty(), "a value of 7F");
 }
@@ -60,19 +69,22 @@ static void talk() {
         CHECK(h.linked && h.adapter == "ELM327 v1.5" && h.volts == "14.2V" && h.car == obd::Car::Answers, "%s, %s", h.adapter.c_str(), h.volts.c_str());
         CHECK(s.send("04") != "", "cleared the codes");
         for (const auto& c : obd::prius_reads()) CHECK(s.send(c).empty(), "%s", c.c_str());
+        s.send("ATSH7D2");
+        s.send("2101");
         CHECK(until([&] { return !s.waiting(); }), "%zu left", s.waiting());
         uint64_t v = 0;
-        bool charge = false, refused = false;
+        bool charge = false, volts = false, refused = false;
         for (const auto& l : s.lines(v)) {
-            charge |= l.text.find("62.0%") != std::string::npos;
+            charge |= l.text.find("60.0%") != std::string::npos;
+            volts |= l.text == "hybrid battery 188.0 V, 4.2 A?";
             refused |= l.text == "refused: service not supported";
         }
-        CHECK(charge && refused, "the hybrid's answers");
+        CHECK(charge && volts && refused, "the hybrid's answers");
         CHECK(s.lines(v).empty(), "lines that have not changed");
         std::ifstream f(s.log_path());
         std::stringstream all;
         all << f.rdbuf();
-        CHECK(all.str().find(" > 227A76\n") != std::string::npos && all.str().find(" < 74F 04 62 7A 76 9E\n") != std::string::npos, "the log");
+        CHECK(all.str().find(" > 221F5B\n") != std::string::npos && all.str().find(" < 7DA 04 62 1F 5B 99\n") != std::string::npos, "the log");
         CHECK(all.str().find(" > 04\n") == std::string::npos, "the log has 04 sent");
 
         s.attach(fake_elm(false));

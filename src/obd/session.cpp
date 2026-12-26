@@ -168,6 +168,7 @@ bool Session::ask(int fd, const std::string& command) {
             const char c = b[i];
             if (c == '>') {
                 end_line();
+                if (const auto w = meaning(got); !w.empty()) add(Line::Note, w);
                 take(command, got);
                 return true;
             }

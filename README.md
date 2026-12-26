@@ -33,10 +33,20 @@ codes (04), or control or write anything. The list is in `src/obd/elm.cpp`.
 All that is sent and answered is in `~/patraque/<date>-<time>.log`. If you ask
 for the VIN (`0902`), it is in there too: look before you share one.
 
-*Try the 2016 Prius reads* asks a few standard values, then two hybrid ECUs.
-`227A76` at 747 is the battery's charge on a Prius Prime, by owners' reports;
-whether a 2016 Prius answers it is what this is to find out. Do it parked, in
-Ready.
+*Try the 2016 Prius reads* asks a few standard values, then the
+hybrid battery's from the hybrid control ECU, header 7D2, which answers at 7DA.
+Do it parked, in Ready.
+
+| | |
+| --- | --- |
+| `221F5B` | charge, in %: A x 100 / 255 |
+| `221F9A` | volts and amps |
+| `22106C` | the highest and lowest charge |
+| `221814`, `221802` | temperatures, fan |
+
+These are from [OBDb](https://github.com/OBDb/Toyota-Prius) (CC BY-SA 4.0), which
+has a 2016 Prius answering each. Its reading of the amps does not fit that
+year's answers, so ours is another, and has a ? until a car has shown it right.
 
 ## Build
 

@@ -28,7 +28,8 @@ inline int fake_elm(bool awake = true) {
             static const std::map<std::string, std::string> car = {
                 {"7DF 0100", "SEARCHING...\r7E8 06 41 00 BE 3F A8 13"}, {"7DF 0120", "7E8 06 41 20 90 15 F0 15"},
                 {"7DF 010C", "7E8 04 41 0C 00 00"}, {"7DF 010D", "7E8 03 41 0D 00"}, {"7DF 0105", "7E8 03 41 05 5A"},
-                {"7DF 03", "7E8 02 43 00"}, {"747 227A76", "74F 04 62 7A 76 9E"}, {"7D2 2101", "7DA 03 7F 21 11"},
+                {"7DF 03", "7E8 02 43 00"}, {"7D2 221F5B", "7DA 04 62 1F 5B 99"},
+                {"7D2 221F9A", "7DA 10 09 62 1F 9A 07 00 2F\r7DA 21 00 80 2A 00 00 00 00"}, {"7D2 2101", "7DA 03 7F 21 11"},
             };
             if (k == "ATZ") { echo = true; header = "7DF"; say(std::string("\0\r\rELM327 v1.5", 14)); }
             else if (k == "ATE0") { echo = false; say("OK"); }

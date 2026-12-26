@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
@@ -75,16 +76,49 @@ std::string adapter_of(const std::vector<std::string>& lines) {
 
 std::optional<double> charge_of(const std::string& line) {
     const std::string s = squeezed(line);
-    const auto i = s.find("627A76");
+    const auto i = s.find("621F5B");
     if (i == std::string::npos || !hex(s) || s.size() < i + 8) return std::nullopt;
-    return static_cast<double>(std::strtoul(s.substr(i + 6, 2).c_str(), nullptr, 16)) * 20.0 / 51.0;
+    return static_cast<double>(std::strtoul(s.substr(i + 6, 2).c_str(), nullptr, 16)) * 100.0 / 255.0;
+}
+
+std::optional<Battery> battery_of(const std::vector<std::string>& lines) {
+    /* <7DA> 10 09 62 1F 9A 07 VV VV, <7DA> 21 VV AA AA: the bytes after the
+     * frame's own, of the ECU that began. */
+    std::string all, from;
+    for (const auto& l : lines) {
+        const std::string s = squeezed(l);
+        if (!hex(s) || s.size() < 7) continue;
+        if (s.compare(3, 2, "10") == 0) {
+            from = s.substr(0, 3);
+            all = s.substr(7);
+        } else if (!from.empty() && s.compare(0, 5, from + "21") == 0) {
+            all += s.substr(5);
+        }
+    }
+    /* 62 1F 9A, a byte of flags, a 0, two of volts, two of amps. */
+    if (all.compare(0, 6, "621F9A") != 0 || all.size() < 18) return std::nullopt;
+    const auto word = [&](size_t at) { return static_cast<int>(std::strtoul(all.substr(at, 4).c_str(), nullptr, 16)); };
+    /* The amps have 8000 for none in the 2016 and 2017 cars' answers in OBDb,
+     * whose own reading gives those thousands of amps. Later cars, with 0E for
+     * 07 in the flags, have a signed number. */
+    const int a = word(14);
+    const double amps = all.compare(6, 2, "07") == 0 ? a - 0x8000 : static_cast<int16_t>(a);
+    return Battery{word(10) / 64.0, amps / 10.0};
+}
+
+std::string meaning(const std::vector<std::string>& lines) {
+    const auto b = battery_of(lines);
+    if (!b) return "";
+    char s[64];
+    std::snprintf(s, sizeof s, "hybrid battery %.1f V, %.1f A?", b->volts, b->amps);
+    return s;
 }
 
 std::string meaning(const std::string& line) {
     const std::string s = squeezed(line);
     if (const auto c = charge_of(line)) {
         char b[64];
-        std::snprintf(b, sizeof b, "hybrid battery %.1f%%? (unconfirmed)", *c);
+        std::snprintf(b, sizeof b, "hybrid battery %.1f%%", *c);
         return b;
     }
     if (s == "?") return "the adapter does not know that";
@@ -103,9 +137,10 @@ std::string meaning(const std::string& line) {
 const std::vector<std::string>& prius_reads() {
     static const std::vector<std::string> v = {
         "0100", "0120", "0140", "0160", "010C", "010D", "0105", "015B", "03",
-        /* An ECU answers at its own number and 8. */
-        "ATSH747", "ATCRA74F", "227A76",
-        "ATSH7D2", "ATCRA7DA", "2101", "227A76",
+        /* The hybrid control ECU, which has the battery's values, and answers
+         * at its own number and 8. Charge, volts and amps, the charge's
+         * highest and lowest, temperatures, fan; and ScanGauge's charge. */
+        "ATSH7D2", "ATCRA7DA", "221F5B", "221F9A", "22106C", "221814", "221802", "227A76",
         "ATSH7DF", "ATCRA", "ATAR", "0100",
     };
     return v;

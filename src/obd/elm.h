@@ -29,9 +29,15 @@ std::string adapter_of(const std::vector<std::string>& lines);
 /* What a line says, in words, where that is known; else "". */
 std::string meaning(const std::string& line);
 
-/* Hybrid battery charge in %, from an answer to 227A76. Reported for the
- * Prius Prime; not confirmed for the 2016 Prius. */
+/* Hybrid battery charge in %, from an answer to 221F5B. */
 std::optional<double> charge_of(const std::string& line);
+
+/* The hybrid battery's volts and amps, from an answer to 221F9A, which takes
+ * two frames. */
+struct Battery { double volts, amps; };
+std::optional<Battery> battery_of(const std::vector<std::string>& lines);
+/* What a whole answer says, where a line of it does not; else "". */
+std::string meaning(const std::vector<std::string>& lines);
 
 /* Reads to try on a 2016 Prius, and at the end the adapter's own ways again. */
 const std::vector<std::string>& prius_reads();
