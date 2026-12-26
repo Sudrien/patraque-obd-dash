@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Patraque
+Comment=OBD-II dash
+Exec=/usr/bin/patraque-obd-dash
+Icon=share/images/patraque.png
+Terminal=false
+Categories=Utility;
+StartupNotify=false

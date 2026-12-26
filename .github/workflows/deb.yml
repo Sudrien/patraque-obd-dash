@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: MIT
+name: Test, and build the .deb
+
+# A push to main, a pull request or a manual run tests, builds the arm64
+# package and installs it once on a Debian 13; the .deb is the run's artifact.
+# A v* tag does that and adds it to the tag's release.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build pkg-config libsdl2-dev libfreetype-dev \
+            libpng-dev zlib1g-dev libsystemd-dev dbus
+      - name: Build and test on the runner
+        run: |
+          cmake -S . -B build/pc -G Ninja
+          cmake --build build/pc
+          ctest --test-dir build/pc --output-on-failure
+
+  package:
+    needs: test
+    runs-on: ubuntu-24.04
+    outputs:
+      file: ${{ steps.deb.outputs.file }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # What is not a tag is 0.0.0~g<commit>, before every release.
+      - name: Work out the version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$GITHUB_REF_NAME
+          else
+            version=v0.0.0-g$(git rev-parse --short HEAD)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install the cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build g++-aarch64-linux-gnu
+
+      # The first configure downloads M5Stack's sysroot, 435 MB.
+      - name: Build the package
+        id: deb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cmake -S . -B build/cp0 -G Ninja -DPATRAQUE_RELEASE="$VERSION" \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/cp0-aarch64-linux-gnu.cmake"
+          cmake --build build/cp0
+          cpack --config build/cp0/CPackConfig.cmake -B dist
+          deb=$(ls dist/*.deb)
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+          echo "file=$(basename "$deb")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patraque-obd-dash
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # That apt finds everything in Depends, and that the program starts with it.
+  # An empty package stands in for applaunch, M5Stack's launcher.
+  install:
+    needs: package
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: patraque-obd-dash
+      - name: Install and start it
+        env:
+          DEB: ${{ needs.package.outputs.file }}
+        run: |
+          apt-get update -qq
+          mkdir -p applaunch/DEBIAN
+          printf '%s\n' 'Package: applaunch' 'Version: 0' 'Architecture: all' \
+            'Maintainer: none <none@localhost>' 'Description: stands in for the launcher' \
+            > applaunch/DEBIAN/control
+          dpkg-deb --build applaunch applaunch.deb
+          apt-get install -y -qq --no-install-recommends ./applaunch.deb "./$DEB"
+          patraque-obd-dash --version
+
+  release:
+    needs: [package, install]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: patraque-obd-dash
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: ${{ needs.package.outputs.file }}
