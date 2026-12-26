@@ -63,8 +63,8 @@ year's answers, so ours is another, and has a ? until a car has shown it right.
 `build/pc/patraque` is the app in a window. `-DPATRAQUE_SANITIZE=ON` is ASan and
 UBSan, `-DPATRAQUE_TSAN=ON` ThreadSanitizer. `PATRAQUE_LOG=1` logs Bluetooth.
 
-The `.deb` is made by GitHub (`.github/workflows/deb.yml`): each push to main
-has one as the run's artifact, and a `v*` tag puts it in a release. On the board:
+The `.deb` is made by GitHub (`.github/workflows/deb.yml`) for a `v*` tag, as
+`v0.1.0` or `v0.1.0-pre1`, and put in that tag's release. On the board:
 
     sudo apt install ./patraque-obd-dash_*_arm64.deb
 

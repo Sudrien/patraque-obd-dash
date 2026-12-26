@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: MIT
 name: Test, and build the .deb
 
-# A push to main, a pull request or a manual run tests, builds the arm64
-# package and installs it once on a Debian 13; the .deb is the run's artifact.
-# A v* tag does that and adds it to the tag's release.
+# For a v* tag, and nothing else: tests, builds the arm64 package, installs it
+# once on a Debian 13, and adds it to the tag's release.
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -39,17 +35,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # What is not a tag is 0.0.0~g<commit>, before every release.
-      - name: Work out the version
-        id: version
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            version=$GITHUB_REF_NAME
-          else
-            version=v0.0.0-g$(git rev-parse --short HEAD)
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       - name: Install the cross compiler
         run: |
           sudo apt-get update -qq
@@ -58,10 +43,8 @@ jobs:
       # The first configure downloads M5Stack's sysroot, 435 MB.
       - name: Build the package
         id: deb
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          cmake -S . -B build/cp0 -G Ninja -DPATRAQUE_RELEASE="$VERSION" \
+          cmake -S . -B build/cp0 -G Ninja -DPATRAQUE_RELEASE="$GITHUB_REF_NAME" \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/cp0-aarch64-linux-gnu.cmake"
           cmake --build build/cp0
           cpack --config build/cp0/CPackConfig.cmake -B dist
@@ -101,7 +84,6 @@ jobs:
 
   release:
     needs: [package, install]
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
