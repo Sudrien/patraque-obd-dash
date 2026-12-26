@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "fake_elm.h"
+#include "scan.h"
 #include "session.h"
 
 static int s_fail;
@@ -23,12 +24,12 @@ template <class F> static bool until(F f, int ms = 8000) {
 
 static void gate() {
     std::string o;
-    for (const char* c : {"0100", "01 0c", "03", "07", "0A", "0902", "22 7a 76", "2101", "1902FF", "01001", "atz", "AT SH 747", "ATSH18DA10F1", "ATCRA74F", "ATCRA", "AT SP 6", "ATST FF"})
+    for (const char* c : {"0100", "01 0c", "03", "07", "0A", "0902", "22 7a 76", "2101", "1902FF", "19020D", "13", "13 80", "13B0", "01001", "atz", "AT SH 747", "ATSH18DA10F1", "ATCRA74F", "ATCRA", "AT SP 6", "ATST FF"})
         CHECK(obd::refusal(c, o).empty(), "%s is refused: %s", c, obd::refusal(c, o).c_str());
     CHECK(obd::refusal("at sh 7d2", o).empty() && o == "ATSH7D2", "sent as %s", o.c_str());
     /* Clearing codes, control, sessions, security, writes, routines, resets;
      * ways round the list; and AT commands that send or keep. */
-    for (const char* c : {"04", "0 4", "08", "1003", "1101", "14FFFFFF", "2701", "2802", "2E1234", "2F1234", "3000", "3101", "3B01", "3E00", "85",
+    for (const char* c : {"04", "0 4", "1300", "13FF00", "14", "08", "1003", "1101", "14FFFFFF", "2701", "2802", "2E1234", "2F1234", "3000", "3101", "3B01", "3E00", "85",
                           "", " ", "0", "ZZ", "0100\r04", "0100\n04", "0100;04", "ATCAF0", "AT CAF 0", "ATPP0CSVFF", "ATMA", "ATFCSD300000", "ATBRD23", "ATSH", "ATSH7", "ATSHXYZ", "ATLP", "STP33", "AT", "221234567890123456"})
         CHECK(!obd::refusal(c, o).empty(), "'%s' would be sent", c);
     for (const auto& c : obd::prius_reads()) CHECK(obd::refusal(c, o).empty() && o == c, "the app's own %s", c.c_str());
@@ -73,6 +74,12 @@ static void words() {
     d = obd::troubles_of({"7DA 10 0A 59 03 0A 80 1D 01", "7DA 21 0A 80 1D 02 00 00 00"}, there);
     CHECK(there && d.size() == 1 && d[0].code == "P0A80-1D" && !obd::trouble_name(d[0].code).empty(), "the hybrid's");
     CHECK(obd::troubles_of({"7DA 02 59 03"}, there).empty() && there, "none, and said so");
+    d = obd::troubles_of({"7B8 06 53 02 52 41 C1 26"}, there);
+    CHECK(there && d.size() == 2 && d[0].code == "C1241" && d[1].code == "U0126", "13's");
+    CHECK(obd::troubles_of({"7B8 05 53 52 41 C1 26"}, there).size() == 2 && obd::troubles_of({"7B8 02 53 00"}, there).empty() && there, "13's, not counted, and none");
+    /* The second has only not been tested yet. */
+    d = obd::troubles_of({"7DA 10 0B 59 02 FF 0A 80 1D", "7DA 21 08 0A 93 00 50 00 00"}, there);
+    CHECK(there && d.size() == 1 && d[0].code == "P0A80-1D", "1902's: %zu", d.size());
     CHECK(obd::troubles_of({"NO DATA"}, there).empty() && !there && obd::troubles_of({"7DA 03 7F 19 11"}, there).empty() && !there, "no answer is taken for none");
     CHECK(obd::meaning("7DA 03 7F 21 11") == "refused: service not supported" && obd::meaning("7DA037F2111") == obd::meaning("7DA 03 7F 21 11"), "%s", obd::meaning("7DA 03 7F 21 11").c_str());
     CHECK(obd::meaning("7E8 03 41 05 7F").empty(), "a value of 7F");
@@ -130,10 +137,53 @@ static void talk() {
     std::filesystem::remove_all(made);
 }
 
+static std::string log_of(const obd::Session& s) {
+    std::ifstream f(s.log_path());
+    std::stringstream all;
+    all << f.rdbuf();
+    return all.str();
+}
+
+static void scan() {
+    using C = obd::Computer;
+    char made[] = "/tmp/elm_check.XXXXXX";
+    if (!mkdtemp(made)) { CHECK(false, "no folder"); return; }
+    const auto run = [&](bool moving, auto check) {
+        obd::Session s(made + std::string(moving ? "/moving" : "/still"));
+        obd::Scan scan;
+        CHECK(!scan.start(s).empty(), "it starts with no adapter");
+        s.attach(fake_elm(true, moving));
+        CHECK(until([&] { return s.health().checked && !s.waiting(); }), "not checked");
+        CHECK(scan.start(s).empty() && !scan.start(s).empty(), "it does not start, or does twice");
+        uint32_t now = 0;
+        CHECK(until([&] { scan.step(s, now += 10); return !scan.running(); }), "it does not end");
+        CHECK(until([&] { return !s.waiting(); }), "something is left");
+        check(scan, log_of(s));
+    };
+    run(false, [](const obd::Scan& scan, const std::string& log) {
+        const auto& c = scan.computers();
+        CHECK(scan.why().empty() && scan.done() == 9 && c.size() == 9, "%s", scan.why().c_str());
+        const C::State want[] = {C::None, C::Refused, C::Codes, C::Codes, C::Silent, C::Refused, C::None, C::Unclear, C::Silent};
+        for (size_t i = 0; i < 9; i++) CHECK(c[i].state == want[i], "%s is %d", c[i].name, c[i].state);
+        CHECK(c[3].troubles.size() == 2 && c[3].troubles[0].code == "C1241", "the brakes'");
+        /* No more than is needed: silence is not asked again. */
+        const auto times = [&](const std::string& t) { int n = 0; for (size_t i = 0; (i = log.find(t, i)) != std::string::npos; i++) n++; return n; };
+        CHECK(times(" > 13\n") + times(" > 19020D\n") == 11, "%d and %d asked", times(" > 13\n"), times(" > 19020D\n"));
+        CHECK(times(" > 010D\n") == 9, "the speed, %d times", times(" > 010D\n"));
+        CHECK(log.find("> ATST32", log.rfind("> 13\n")) != std::string::npos && log.rfind("> ATSH7DF") > log.rfind("> 13\n"), "the adapter is not put back");
+    });
+    run(true, [](const obd::Scan& scan, const std::string& log) {
+        CHECK(!scan.why().empty() && scan.computers()[0].state == C::Unasked, "it asks a car that moves");
+        CHECK(log.find("> 13\n") == std::string::npos && log.find("> 19") == std::string::npos, "it asked");
+    });
+    std::filesystem::remove_all(made);
+}
+
 int main() {
     gate();
     words();
     talk();
+    scan();
     std::printf(s_fail ? "%d FAILED\n" : "all passed\n", s_fail);
     return s_fail != 0;
 }

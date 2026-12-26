@@ -55,6 +55,11 @@ std::string refusal(const std::string& typed, std::string& out) {
             return "";
         }
     }
+    /* Codes, of Toyota's older kind. Nothing else begins with 13. */
+    if (c == "13" || c == "1380" || c == "13B0") {
+        out = c;
+        return "";
+    }
     return "Service " + mode + " is not a read. This app only reads";
 }
 
@@ -173,6 +178,14 @@ std::vector<Trouble> troubles_of(const std::vector<std::string>& lines, bool& an
             /* How many, then two bytes each. */
             answered = true;
             for (size_t i = 2; i + 1 < b.size(); i += 2) add(r, i, false);
+        } else if (b[0] == 0x53) {
+            /* The same, and it may leave out how many. */
+            answered = true;
+            for (size_t i = b.size() % 2 ? 1 : 2; i + 1 < b.size(); i += 2) add(r, i, false);
+        } else if (b.size() >= 2 && b[0] == 0x59 && b[1] == 0x02) {
+            /* A byte of what it can tell; three of code and one of status each. */
+            answered = true;
+            for (size_t i = 3; i + 3 < b.size(); i += 4) if (b[i + 3] & 0x0d) add(r, i, true);
         } else if (b.size() >= 2 && b[0] == 0x59 && b[1] == 0x03) {
             /* Three bytes of code and one of record each (ISO 14229). */
             answered = true;
@@ -189,6 +202,8 @@ std::string trouble_name(const std::string& code) {
         {"P0A82", "battery cooling fan"}, {"P0AA6", "high voltage isolation"}, {"P0300", "misfire"}, {"P0301", "misfire, cylinder 1"},
         {"P0302", "misfire, cylinder 2"}, {"P0303", "misfire, cylinder 3"}, {"P0304", "misfire, cylinder 4"},
         {"P0401", "EGR flow too low"}, {"P0420", "catalyst"}, {"P0171", "mixture too lean"}, {"P0128", "thermostat"},
+        {"C1241", "low voltage"}, {"U0100", "lost the engine"}, {"U0126", "lost steering angle"}, {"U0129", "lost the brakes"},
+        {"U0131", "lost power steering"}, {"U0293", "lost the hybrid system"},
     };
     for (const auto& x : k) if (code.compare(0, 5, x.code) == 0) return x.name;
     return "";

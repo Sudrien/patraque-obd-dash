@@ -37,7 +37,7 @@ FetchContent_Declare(lvgl GIT_REPOSITORY https://github.com/lvgl/lvgl.git GIT_TA
 FetchContent_MakeAvailable(lvgl)
 
 # The adapter's language: nothing of the board's or of Bluetooth in it.
-add_library(patraque_obd STATIC src/obd/elm.cpp src/obd/session.cpp)
+add_library(patraque_obd STATIC src/obd/elm.cpp src/obd/scan.cpp src/obd/session.cpp)
 target_include_directories(patraque_obd PUBLIC src/obd)
 target_compile_options(patraque_obd PRIVATE -Wall -Wextra)
 target_link_libraries(patraque_obd PUBLIC Threads::Threads)

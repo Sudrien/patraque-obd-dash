@@ -12,6 +12,7 @@
 
 #include "bluetooth.h"
 #include "lvgl.h"
+#include "scan.h"
 #include "session.h"
 
 namespace ui {
@@ -24,7 +25,7 @@ public:
     bool quitting() const { return quit_; }
 
 private:
-    enum class Page { Home, Adapters, Device, Console, Battery, Codes };
+    enum class Page { Home, Adapters, Device, Console, Battery, Codes, Scan };
     struct Row { std::string text, value; uint32_t colour; };
     static constexpr int kRows = 7, kConsoleRows = 8, kBars = 64;
 
@@ -69,6 +70,7 @@ private:
     int back_ = 0;              /* lines up from the last */
     uint32_t rounds_ = 0;       /* of the battery page's questions */
     uint64_t codes_from_ = 0;   /* answers after this one are the codes page's */
+    obd::Scan scan_;
     std::string command_;
     std::vector<std::string> history_;
     size_t recall_ = 0;

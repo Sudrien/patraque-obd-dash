@@ -37,10 +37,10 @@ inline std::string framed(const std::string& from, const std::string& hex) {
 }
 
 /* Returns the end for the app. `awake`: the car is on. */
-inline int fake_elm(bool awake = true) {
+inline int fake_elm(bool awake = true, bool moving = false) {
     int s[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, s)) return -1;
-    std::thread([fd = s[1], awake] {
+    std::thread([fd = s[1], awake, moving] {
         bool echo = true;
         std::string line, header = "7DF";
         const auto say = [&](const std::string& t) { const std::string o = t + "\r\r>"; (void)!::send(fd, o.data(), o.size(), MSG_NOSIGNAL); };
@@ -58,6 +58,10 @@ inline int fake_elm(bool awake = true) {
                 {"7D2 221816", "7DA 03 7F 22 31"}, {"7D2 221814", framed("7DA", "6218144C804DA04B60")},
                 {"7D2 22181B", framed("7DA", "62181B1314131313141913131413131414")}, {"7D2 22180D", framed("7DA", "62180D03")},
                 {"7D2 221002", framed("7DA", "6210022D6F")}, {"7DF 07", "7E8 02 47 00"},
+                {"700 19020D", "708 03 59 02 FF"}, {"701 19020D", "709 03 7F 19 11"}, {"701 13", "709 03 7F 13 11"},
+                {"7D2 19020D", framed("7DA", "5902FF0A801D08")}, {"7B0 13", "7B8 06 53 02 52 41 C1 26"},
+                {"780 13", "788 03 7F 13 11"}, {"780 19020D", "788 03 7F 19 11"}, {"7C0 13", "7C8 02 53 00"},
+                {"7C4 13", "7CC 10 0A 53 04 01 02 03 04"},
                 {"7D2 1903", framed("7DA", "59030A801D010A801D02")},
             };
             if (k == "ATZ") { echo = true; header = "7DF"; say(std::string("\0\r\rELM327 v1.5", 14)); }
@@ -67,6 +71,7 @@ inline int fake_elm(bool awake = true) {
             else if (k.rfind("ATSH", 0) == 0) { header = k.substr(4); say("OK"); }
             else if (k.rfind("AT", 0) == 0) say("OK");
             else if (!awake) say("SEARCHING...\rUNABLE TO CONNECT");
+            else if (moving && header + " " + k == "7DF 010D") say("7E8 03 41 0D 1E");
             else if (const auto a = car.find(header + " " + k); a != car.end()) say(a->second);
             else say("NO DATA");
         }

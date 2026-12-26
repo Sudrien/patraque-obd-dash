@@ -60,7 +60,7 @@ struct Trouble {
     std::string code;       /* "P0A80", and "-1D" where the ECU says how it failed */
     std::string from;
 };
-/* From 03, 07 or 0A, or 1903. `answered`: an ECU did, if only with none. */
+/* From 03, 07, 0A, 13, 1902 or 1903. `answered`: an ECU did, if only with none. */
 std::vector<Trouble> troubles_of(const std::vector<std::string>& lines, bool& answered);
 /* A few that a Prius is known for; else "". */
 std::string trouble_name(const std::string& code);

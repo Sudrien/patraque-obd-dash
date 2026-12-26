@@ -173,6 +173,7 @@ std::vector<Shell::Row> Shell::rows() const {
     }
     if (page_ == Page::Codes) {
         v.push_back({"Read again", !health_.linked ? "not connected" : session_.waiting() ? "reading" : LV_SYMBOL_RIGHT, session_.waiting() ? kLit : kDim});
+        v.push_back({"Full scan", LV_SYMBOL_RIGHT, kDim});
         static const struct { const char *header, *command, *name, *kind; } k[] = {
             {"7DF", "03", "Stored", "stored"}, {"7DF", "07", "Pending", "pending"}, {"7DF", "0A", "Permanent", "permanent"}, {"7D2", "1903", "Hybrid system", "hybrid"}};
         for (const auto& x : k) {
@@ -185,12 +186,32 @@ std::vector<Shell::Row> Shell::rows() const {
             else for (const auto& c : t) v.push_back({c.code + "  " + obd::trouble_name(c.code), x.kind, kWarn});
         }
     }
+    if (page_ == Page::Scan) {
+        const int count = static_cast<int>(scan_.computers().size());
+        v.push_back({scan_.running() ? "Stop" : scan_.ever() ? "Scan again" : "Start", scan_.running() ? std::to_string(scan_.done()) + " of " + std::to_string(count) : LV_SYMBOL_RIGHT,
+                     scan_.running() ? kLit : kDim});
+        if (!scan_.ever()) {
+            for (const char* t : {"Park first, in Ready, with the brake on.", "Asks 9 known computers for their codes,", "one at a time. It clears nothing, and",
+                                  "stops if the car moves.", "Not asked: camera, radar, doors, tires."}) v.push_back({t, "", kDim});
+            return v;
+        }
+        if (!scan_.why().empty()) v.push_back({scan_.why(), "", kWarn});
+        for (const auto& c : scan_.computers()) {
+            using C = obd::Computer;
+            const size_t n = c.troubles.size();
+            v.push_back({c.name, c.state == C::Asking ? "..." : c.state == C::None ? "none" : c.state == C::Codes ? std::to_string(n) + (n == 1 ? " code" : " codes")
+                         : c.state == C::Refused ? "will not say" : c.state == C::Silent ? "no answer" : c.state == C::Unclear ? "unclear, see log" : "not asked",
+                         c.state == C::None || c.state == C::Asking ? kLit : c.state == C::Codes || c.state == C::Unclear ? kWarn : kDim});
+            for (const auto& t : c.troubles) v.push_back({"   " + t.code + "  " + obd::trouble_name(t.code), "", kWarn});
+        }
+    }
     return v;
 }
 
 void Shell::open(Page p) {
     if (page_ == Page::Adapters && p != Page::Adapters && state_.searching) bt_.search(false);
     if (page_ == Page::Battery && p != Page::Battery) ask_everyone();
+    if (page_ == Page::Scan && p != Page::Scan) scan_.stop(session_);
     page_ = p;
     cursor_ = 0;
     platform::set_text_entry(p == Page::Console);
@@ -220,6 +241,11 @@ void Shell::enter() {
         }
     } else if (page_ == Page::Codes) {
         if (cursor_ == 0 && !session_.waiting()) ask_codes();
+        if (cursor_ == 1) open(Page::Scan);
+    } else if (page_ == Page::Scan) {
+        if (cursor_ != 0) return;
+        if (scan_.running()) scan_.stop(session_);
+        else if (const auto why = scan_.start(session_); !why.empty()) say(why);
     } else if (page_ == Page::Adapters) {
         if (cursor_ == 0) return bt_.power(!state_.powered);
         if (cursor_ == 1) return bt_.search(!state_.searching);
@@ -300,6 +326,7 @@ void Shell::tick() {
     state_ = bt_.state();
     health_ = session_.health();
     if (lv_tick_get() >= next_look_) look_at_device();
+    scan_.step(session_, lv_tick_get());
     if (page_ == Page::Battery) {
         if (!health_.linked) rounds_ = 0;       /* and from the header, when it is back */
         ask_battery();
@@ -359,7 +386,7 @@ void Shell::look_at_device() {
 }
 
 void Shell::draw() {
-    static const char* const kTitles[] = {"Patraque", "Adapters", "", "Console", "Hybrid battery", "Trouble codes"};
+    static const char* const kTitles[] = {"Patraque", "Adapters", "", "Console", "Hybrid battery", "Trouble codes", "Full scan"};
     const auto* d = device(at_);
     set(title_, page_ == Page::Device && d ? d->name : kTitles[static_cast<int>(page_)]);
     draw_header();
@@ -375,7 +402,7 @@ void Shell::draw() {
         show(value_[i], there);
         if (!there) continue;
         const Row& r = v[static_cast<size_t>(first + i)];
-        lv_obj_set_width(text_[i], page_ == Page::Codes ? 236 : 186);
+        lv_obj_set_width(text_[i], page_ == Page::Scan && r.value.empty() ? 308 : page_ == Page::Codes ? 236 : 186);
         set(text_[i], r.text);
         set(value_[i], r.value);
         lv_obj_set_style_text_color(value_[i], lv_color_hex(r.colour), 0);
@@ -565,7 +592,7 @@ void Shell::key(uint32_t k, bool held) {
     } else if (k == LV_KEY_ENTER) {
         enter();
     } else if (k == LV_KEY_ESC || k == LV_KEY_BACKSPACE) {
-        if (page_ != Page::Home) open(page_ == Page::Device ? Page::Adapters : Page::Home);
+        if (page_ != Page::Home) open(page_ == Page::Device ? Page::Adapters : page_ == Page::Scan ? Page::Codes : Page::Home);
     }
     draw();
 }

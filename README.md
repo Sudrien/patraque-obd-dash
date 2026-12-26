@@ -4,7 +4,7 @@ An OBD-II dash for the M5Stack CardputerZero and a Classic Bluetooth ELM327.
 It shows the hybrid battery of a 2016 Prius, reads trouble codes, and has a
 console; it only reads. Not yet tried on a board, or in a car.
 
-![Home](screenshots/home.png) ![Adapters](screenshots/adapters.png) ![PIN](screenshots/pin.png) ![Battery](screenshots/battery.png) ![Codes](screenshots/codes.png) ![Console](screenshots/console.png)
+![Home](screenshots/home.png) ![Adapters](screenshots/adapters.png) ![PIN](screenshots/pin.png) ![Battery](screenshots/battery.png) ![Codes](screenshots/codes.png) ![Scan](screenshots/scan.png) ![Console](screenshots/console.png)
 
 *Pictures from the PC build, with a pretend adapter; network, battery and values are made up.*
 
@@ -38,9 +38,25 @@ It asks for as long as the page is open, all in the log.
 
 ## Trouble codes
 
-Stored, pending and permanent codes of every ECU (`03`, `07`, `0A`), and the
-hybrid system's own (`1903` at 7D2). *No answer* is not *none*. It does not clear
-them.
+Stored, pending and permanent codes that have to do with emissions, of those
+computers that answer standard OBD (`03`, `07`, `0A`), and the hybrid system's own
+(`1903` at 7D2). *No answer* is not *none*. It does not clear them.
+
+*Full scan* asks nine computers of a 2016 Prius, one after the other: engine 700,
+transmission 701, hybrid 7D2, brakes 7B0, steering 7A1, airbags 780, instruments
+7C0, air conditioning 7C4 and driving support 791. **Do it parked.** It asks for
+the speed before each, and stops if that is not 0. *Will not say* is a computer
+that is there and refuses both ways of asking (`19020D` and `13`).
+
+The camera, the radar, the doors and the tires are behind 750, which needs a way
+of addressing that many cheap adapters do not have, and are not asked. So a scan
+with no codes is not a car with none; the warning lights count for more.
+
+It does not search for computers, and should not be made to: after [another
+project](https://github.com/Mohmand122/PriusMonitor) sent requests to every
+address, its Prius lit the brake, ABS and oil pressure warnings. The addresses are
+OBDb's and [opendbc](https://github.com/commaai/opendbc)'s; that the brakes answer
+`13` is from that project's 2014 car.
 
 ## Console
 
@@ -48,7 +64,7 @@ Hex, as `010C`, or an AT command. Fn and up or down is what was typed before,
 Fn and left or right scrolls.
 
 It sends only what is on a list: OBD services 01, 02, 03, 05, 06, 07, 09, 0A,
-19, 21 and 22, and AT commands that set up the adapter. So it cannot clear
+13, 19, 21 and 22, and AT commands that set up the adapter. So it cannot clear
 codes (04), or control or write anything. The list is in `src/obd/elm.cpp`.
 
 All that is sent and answered is in `~/patraque/<date>-<time>.log`. If you ask
