@@ -32,6 +32,8 @@ private:
     void open(Page p);
     void enter();
     void draw();
+    void draw_header();
+    void look_at_device();
     void draw_console();
     void draw_prompt();
     void prompt_key(uint32_t k);
@@ -53,6 +55,7 @@ private:
     bool want_ = false;         /* to be connected to saved_ */
     bool by_itself_ = false;    /* the last try was ours: nothing is said of it */
     bool quit_ = false;
+    uint32_t next_look_ = 0;    /* at the clock, the network, the battery */
     uint32_t next_try_ = 0, said_at_ = 0;
     platform::BtPrompt prompt_;
     std::string typed_, said_;
@@ -64,7 +67,7 @@ private:
     std::vector<std::string> history_;
     size_t recall_ = 0;
 
-    lv_obj_t *title_, *status_, *hint_, *input_, *over_, *over_text_;
+    lv_obj_t *title_, *obd_, *ethernet_, *wifi_, *wifi_bars_[4], *time_, *battery_, *hint_, *input_, *over_, *over_text_;
     lv_obj_t *bar_[kRows], *text_[kRows], *value_[kRows], *line_[kConsoleRows];
 };
 

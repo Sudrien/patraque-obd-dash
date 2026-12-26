@@ -2,10 +2,14 @@
 #include "shell.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <ctime>
 
+#include "device_status.h"
 #include "fonts.h"
 #include "linux_input.h"
 #include "settings.h"
+#include "store_status_assets.h"
 #include "style.h"
 
 namespace ui {
@@ -14,7 +18,7 @@ namespace {
 using platform::BtNote;
 using platform::BtPrompt;
 
-constexpr uint32_t kRetryMs = 10000, kSaidMs = 5000;
+constexpr uint32_t kRetryMs = 10000, kSaidMs = 5000, kLookMs = 2000;
 constexpr int kRowHeight = 18, kLineHeight = 15;
 
 lv_obj_t* box(lv_obj_t* on, int x, int y, int w, int h, uint32_t colour) {
@@ -63,8 +67,32 @@ Shell::Shell(platform::Bluetooth& bt, obd::Session& session) : bt_(bt), session_
     lv_obj_t* s = lv_screen_active();
     lv_obj_set_style_bg_color(s, lv_color_hex(kBlack), 0);
     lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
-    title_ = label(s, 6, 2, 150, 14, kText);
-    status_ = label(s, 156, 3, 158, 12, kDim, LV_TEXT_ALIGN_RIGHT);
+    /* The launcher's header, as Defeatist has it: the network, the time and
+     * the battery; and before them whether the car is there. */
+    title_ = label(s, 6, 1, 138, 14, kGold);
+    obd_ = label(s, 146, 2, 30, 12, kDim, LV_TEXT_ALIGN_RIGHT);
+    ethernet_ = lv_image_create(s);
+    lv_image_set_src(ethernet_, &cp0_status_ethernet);
+    lv_obj_align(ethernet_, LV_ALIGN_TOP_RIGHT, -113, 2);
+    wifi_ = box(s, kWidth - 109, 2, 22, 15, kBlack);
+    for (int i = 0; i < 4; i++) {
+        const int h = 6 + i * 3;
+        wifi_bars_[i] = box(wifi_, i * 6, 15 - h, 4, h, kBorder);
+    }
+    const auto tab = [&](const lv_image_dsc_t* behind, int x, int w) {
+        lv_obj_t* t = box(s, x, 0, w, kTitleHeight, kBlack);
+        lv_obj_set_style_bg_image_src(t, behind, 0);
+        lv_obj_set_style_bg_image_opa(t, 140, 0);
+        lv_obj_t* l = lv_label_create(t);
+        lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(0xffffff), 0);
+        lv_label_set_text(l, "");
+        lv_obj_center(l);
+        return l;
+    };
+    time_ = tab(&cp0_status_time_background, kWidth - 81, 40);
+    battery_ = tab(&cp0_status_battery_background, kWidth - 37, 36);
+    look_at_device();
     for (int i = 0; i < kRows; i++) {
         const int y = kTitleHeight + 1 + i * kRowHeight;
         bar_[i] = box(s, 0, y, kWidth, kRowHeight, kChosen);
@@ -210,6 +238,7 @@ void Shell::keep_connected() {
 void Shell::tick() {
     state_ = bt_.state();
     health_ = session_.health();
+    if (lv_tick_get() >= next_look_) look_at_device();
     std::string why;
     const BtNote n = bt_.take_note(why);
     if (n == BtNote::Connected && !by_itself_) {
@@ -239,12 +268,36 @@ void Shell::tick() {
     draw();
 }
 
+/* Grey with no adapter, amber with one and no car, green with both. */
+void Shell::draw_header() {
+    set(obd_, "OBD");
+    lv_obj_set_style_text_color(obd_, lv_color_hex(!health_.linked ? kBorder : health_.car == obd::Car::Answers ? kLit : kWarn), 0);
+}
+
+void Shell::look_at_device() {
+    next_look_ = lv_tick_get() + kLookMs;
+    char b[16];
+    const std::time_t t = std::time(nullptr);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    std::strftime(b, sizeof b, "%H:%M", &tm);
+    set(time_, b);
+    const platform::DeviceStatus d = platform::read_device_status();
+    show(ethernet_, d.ethernet_connected);
+    show(wifi_, d.wifi_connected);
+    static const int from[4] = {1, 30, 60, 80};
+    for (int i = 0; i < 4; i++)
+        lv_obj_set_style_bg_color(wifi_bars_[i], lv_color_hex(d.wifi_strength_percent >= from[i] ? 0x33cc33 : kBorder), 0);
+    std::snprintf(b, sizeof b, "%d%%", std::clamp<int>(d.battery_percent, 0, 100));
+    set(battery_, d.battery_present ? b : "--");
+    lv_obj_set_style_text_color(battery_, lv_color_hex(d.battery_present && d.battery_charging ? 0xfff2a8 : 0xffffff), 0);
+}
+
 void Shell::draw() {
     static const char* const kTitles[] = {"Patraque", "Adapters", "", "Console"};
     const auto* d = device(at_);
     set(title_, page_ == Page::Device && d ? d->name : kTitles[static_cast<int>(page_)]);
-    set(status_, !health_.linked ? "not connected" : health_.car == obd::Car::Answers ? "car answers" : "adapter only");
-    lv_obj_set_style_text_color(status_, lv_color_hex(health_.car == obd::Car::Answers ? kLit : kDim), 0);
+    draw_header();
 
     const auto v = rows();
     const int count = static_cast<int>(v.size()), pick = page_ == Page::Home ? 4 : page_ == Page::Device ? 2 : count;

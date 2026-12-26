@@ -6,7 +6,11 @@ next. Not yet tried on a board, or in a car.
 
 ![Home](screenshots/home.png) ![Adapters](screenshots/adapters.png) ![PIN](screenshots/pin.png) ![Console](screenshots/console.png)
 
-*Pictures from the PC build, with a pretend adapter; the values are made up.*
+*Pictures from the PC build, with a pretend adapter; network, battery and values are made up.*
+
+The header has the network, the time and the CardputerZero's own battery, as
+the launcher's does. *OBD* there is grey with no adapter, amber with an adapter
+and no answer from the car, and green when the car answers.
 
 ## Pairing
 
@@ -69,6 +73,6 @@ has one as the run's artifact, and a `v*` tag puts it in a release. On the board
 - `src/obd`: the ELM327, with nothing of the board's in it.
 - `src/platform/bluetooth`: from defeatist-music-player, for a serial port.
   `src/ui/fonts`, `src/ui/style.h`: its as well.
-- `src/config`, `cmake/toolchains`, and `linux_input` and `screenshot_service`
-  in `src/platform`: M5Stack's, MIT (`LICENSE.template`), by way of the same.
+- `src/config`, `cmake/toolchains`, and `device_status`, `linux_input` and
+  `screenshot_service` in `src/platform`, and `src/ui/store_assets`: M5Stack's, MIT (`LICENSE.template`), by way of the same.
 - LVGL, MIT, is fetched when building.

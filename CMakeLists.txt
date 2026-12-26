@@ -77,12 +77,17 @@ target_link_libraries(lvgl PUBLIC Threads::Threads m)
 add_executable(patraque
     src/app/main.cpp
     src/app/settings.cpp
+    src/platform/device_status.cpp
     src/platform/linux_input.cpp
     src/platform/screenshot_service.cpp
     src/ui/fonts.cpp
     src/ui/shell.cpp
+    src/ui/store_assets/cp0_status_ethernet.c
+    src/ui/store_assets/store_status_assets.c
 )
-target_include_directories(patraque PRIVATE src/app src/ui)
+# The template's, whose PC build makes its status up.
+set_source_files_properties(src/platform/device_status.cpp PROPERTIES COMPILE_OPTIONS -Wno-unused-function)
+target_include_directories(patraque PRIVATE src/app src/ui src/ui/store_assets)
 target_compile_definitions(patraque PRIVATE "PATRAQUE_VERSION=\"${PATRAQUE_VERSION}\"")
 target_compile_options(patraque PRIVATE -Wall -Wextra)
 target_link_libraries(patraque PRIVATE patraque_obd patraque_bluetooth lvgl)
