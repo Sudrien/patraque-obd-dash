@@ -1,9 +1,16 @@
 /* SPDX-License-Identifier: MIT */
 #include "scan.h"
 
+#include <algorithm>
+
 namespace obd {
 namespace {
 constexpr uint32_t kPauseMs = 300;
+/* Someone who moves in a parked car can make it say 1 km/h, for as long as they
+ * do. From 2 on nothing is asked but the speed, and if it stays there, it ends. */
+constexpr int kMovingKmh = 2;
+constexpr int kMovingTimes = 3;
+constexpr uint32_t kMovingMs = 1000;
 /* Current, pending and confirmed ones. All bits would give those that have only
  * not been tested, too. */
 constexpr const char* kUds = "19020D";
@@ -34,6 +41,7 @@ std::string Scan::start(Session& s) {
     }
     why_.clear();
     at_ = 0;
+    moving_ = 0;
     ever_ = true;
     s.send("ATSTFF");           /* a second for those that are slow */
     ask_speed(s);
@@ -112,12 +120,20 @@ void Scan::step(Session& s, uint32_t now) {
     }
     uint64_t n = 0;
     bool told = false;
+    int kmh = 0;
     for (const auto& r : replies(s.answer("7DF", "010D", n))) {
         if (n <= before_ || r.bytes.size() < 3 || r.bytes[0] != 0x41 || r.bytes[1] != 0x0d) continue;
         told = true;
-        if (r.bytes[2]) return stop(s, "Stopped: the car is moving");
+        kmh = std::max(kmh, static_cast<int>(r.bytes[2]));
     }
     if (!told) return stop(s, "Stopped: the car does not give its speed");
+    if (kmh >= kMovingKmh) {
+        if (++moving_ >= kMovingTimes) return stop(s, "Stopped: the car is moving");
+        phase_ = Pause;
+        until_ = now + kMovingMs;
+        return;
+    }
+    moving_ = 0;
     ask(s, computers_[at_].first);
 }
 

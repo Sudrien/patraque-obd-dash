@@ -45,7 +45,9 @@ computers that answer standard OBD (`03`, `07`, `0A`), and the hybrid system's o
 *Full scan* asks nine computers of a 2016 Prius, one after the other: engine 700,
 transmission 701, hybrid 7D2, brakes 7B0, steering 7A1, airbags 780, instruments
 7C0, air conditioning 7C4 and driving support 791. **Do it parked.** It asks for
-the speed before each, and stops if that is not 0. *Will not say* is a computer
+the speed before each. Someone who moves in the car can make it say 1 km/h, so
+that counts as still. At 2 or more it waits, and stops if three in a row, a second
+apart, say so. *Will not say* is a computer
 that is there and refuses both ways of asking (`19020D` and `13`).
 
 The camera, the radar, the doors and the tires are behind 750, which needs a way

@@ -36,11 +36,12 @@ inline std::string framed(const std::string& from, const std::string& hex) {
     return r;
 }
 
-/* Returns the end for the app. `awake`: the car is on. */
-inline int fake_elm(bool awake = true, bool moving = false) {
+/* Returns the end for the app. `awake`: the car is on. It says
+ * `kmh` the first `times` that it is asked for its speed, then 0. */
+inline int fake_elm(bool awake = true, int kmh = 0, int times = 1000) {
     int s[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, s)) return -1;
-    std::thread([fd = s[1], awake, moving] {
+    std::thread([fd = s[1], awake, kmh, times]() mutable {
         bool echo = true;
         std::string line, header = "7DF";
         const auto say = [&](const std::string& t) { const std::string o = t + "\r\r>"; (void)!::send(fd, o.data(), o.size(), MSG_NOSIGNAL); };
@@ -71,7 +72,12 @@ inline int fake_elm(bool awake = true, bool moving = false) {
             else if (k.rfind("ATSH", 0) == 0) { header = k.substr(4); say("OK"); }
             else if (k.rfind("AT", 0) == 0) say("OK");
             else if (!awake) say("SEARCHING...\rUNABLE TO CONNECT");
-            else if (moving && header + " " + k == "7DF 010D") say("7E8 03 41 0D 1E");
+            else if (times > 0 && header + " " + k == "7DF 010D") {
+                char b[8];
+                std::snprintf(b, sizeof b, "410D%02X", kmh & 255);
+                times--;
+                say(framed("7E8", b));
+            }
             else if (const auto a = car.find(header + " " + k); a != car.end()) say(a->second);
             else say("NO DATA");
         }

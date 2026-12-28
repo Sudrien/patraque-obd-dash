@@ -5,7 +5,7 @@
  * It does not look for computers. Another project's scan sent something to
  * every address, and the car lit its brake, ABS and oil warnings after it. So:
  * a short list, one request to each and a second only if the first is refused,
- * a pause between them, and none unless the car says that it stands still.
+ * a pause between them, and none while the car says 2 km/h or more.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -53,6 +53,7 @@ private:
     const char* command_ = "";
     uint64_t before_ = 0;       /* the number of the last answer to it, before */
     uint32_t until_ = 0;
+    int moving_ = 0;            /* times in a row that it said it moves */
     bool ever_ = false;
     std::string why_;
 };

@@ -148,11 +148,11 @@ static void scan() {
     using C = obd::Computer;
     char made[] = "/tmp/elm_check.XXXXXX";
     if (!mkdtemp(made)) { CHECK(false, "no folder"); return; }
-    const auto run = [&](bool moving, auto check) {
-        obd::Session s(made + std::string(moving ? "/moving" : "/still"));
+    const auto run = [&](int kmh, int times, auto check) {
+        obd::Session s(std::string(made) + "/" + std::to_string(kmh) + "-" + std::to_string(times));
         obd::Scan scan;
         CHECK(!scan.start(s).empty(), "it starts with no adapter");
-        s.attach(fake_elm(true, moving));
+        s.attach(fake_elm(true, kmh, times));
         CHECK(until([&] { return s.health().checked && !s.waiting(); }), "not checked");
         CHECK(scan.start(s).empty() && !scan.start(s).empty(), "it does not start, or does twice");
         uint32_t now = 0;
@@ -160,7 +160,7 @@ static void scan() {
         CHECK(until([&] { return !s.waiting(); }), "something is left");
         check(scan, log_of(s));
     };
-    run(false, [](const obd::Scan& scan, const std::string& log) {
+    run(0, 1000, [](const obd::Scan& scan, const std::string& log) {
         const auto& c = scan.computers();
         CHECK(scan.why().empty() && scan.done() == 9 && c.size() == 9, "%s", scan.why().c_str());
         const C::State want[] = {C::None, C::Refused, C::Codes, C::Codes, C::Silent, C::Refused, C::None, C::Unclear, C::Silent};
@@ -172,7 +172,19 @@ static void scan() {
         CHECK(times(" > 010D\n") == 9, "the speed, %d times", times(" > 010D\n"));
         CHECK(log.find("> ATST32", log.rfind("> 13\n")) != std::string::npos && log.rfind("> ATSH7DF") > log.rfind("> 13\n"), "the adapter is not put back");
     });
-    run(true, [](const obd::Scan& scan, const std::string& log) {
+    const auto speeds = [](const std::string& log) { int n = 0; for (size_t i = 0; (i = log.find(" > 010D\n", i)) != std::string::npos; i++) n++; return n; };
+    /* Someone moves in the car, all the time. */
+    run(1, 1000, [&](const obd::Scan& scan, const std::string& log) {
+        CHECK(scan.why().empty() && scan.done() == 9, "%s", scan.why().c_str());
+        CHECK(speeds(log) == 9, "the speed, %d times", speeds(log));
+    });
+    /* 2 km/h, but not for long. */
+    run(2, 2, [&](const obd::Scan& scan, const std::string& log) {
+        CHECK(scan.why().empty() && scan.done() == 9, "%s", scan.why().c_str());
+        CHECK(speeds(log) == 11, "the speed, %d times", speeds(log));
+    });
+    for (const int kmh : {2, 30}) run(kmh, 1000, [&](const obd::Scan& scan, const std::string& log) {
+        CHECK(speeds(log) == 3, "the speed, %d times", speeds(log));
         CHECK(!scan.why().empty() && scan.computers()[0].state == C::Unasked, "it asks a car that moves");
         CHECK(log.find("> 13\n") == std::string::npos && log.find("> 19") == std::string::npos, "it asked");
     });
