@@ -132,6 +132,17 @@ The `.deb` is made by GitHub (`.github/workflows/deb.yml`) for a `v*` tag, as
 
     sudo apt install ./patraque-obd-dash_*_arm64.deb
 
+To put it in the [CardputerZero's store](https://cardputer.cc), with `czdev` of
+[AppBuilder](https://github.com/m5stack/CardputerZero-AppBuilder), from this
+folder, where `app-builder.json` has the store's page:
+
+    czdev login
+    czdev publish --deb <the .deb of a release>
+    czdev publish --meta-only       # later, the page alone
+
+`czdev` pushes with git over SSH, so GitHub needs a key of yours. The first
+time, the store asks for a video of the app on a device, in the pull request.
+
 ## What is whose
 
 - `src/obd`: the ELM327, with nothing of the board's in it.
