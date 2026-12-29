@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <ctime>
 
+#include "arrow.h"
 #include "device_status.h"
 #include "fonts.h"
 #include "linux_input.h"
@@ -20,8 +21,11 @@ using platform::BtNote;
 using platform::BtPrompt;
 
 constexpr uint32_t kRetryMs = 10000, kSaidMs = 5000, kLookMs = 2000;
-constexpr int kRowHeight = 18, kLineHeight = 15;
-constexpr int kChartTop = 56, kChartHeight = 46, kChartWidth = 308;
+constexpr int kRowHeight = 20, kLineHeight = 15;
+/* The keys' centres under the screen, in its pixels (the sibling apps'). */
+constexpr int kKeyX[] = {54, 109, 162, 213, 266};
+constexpr const char* kWords[] = {"home", "battery", "codes", "console", "adapter"};
+constexpr int kChartTop = 48, kChartHeight = 42, kChartWidth = 308;
 
 lv_obj_t* box(lv_obj_t* on, int x, int y, int w, int h, uint32_t colour) {
     lv_obj_t* o = lv_obj_create(on);
@@ -51,6 +55,8 @@ void show(lv_obj_t* o, bool on) { if (on == lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDE
 
 bool up(uint32_t k) { return k == LV_KEY_UP || k == 'f'; }
 bool down(uint32_t k) { return k == LV_KEY_DOWN || k == 'x'; }
+bool left(uint32_t k) { return k == LV_KEY_LEFT || k == 'z'; }
+bool right(uint32_t k) { return k == LV_KEY_RIGHT || k == 'c'; }
 
 const char* car(obd::Car c, bool checked) {
     switch (c) {
@@ -72,6 +78,8 @@ Shell::Shell(platform::Bluetooth& bt, obd::Session& session) : bt_(bt), session_
     /* The launcher's header, as Defeatist has it: the network, the time and
      * the battery; and before them whether the car is there. */
     title_ = label(s, 6, 1, 138, 14, kGold);
+    lv_label_set_long_mode(title_, LV_LABEL_LONG_MODE_DOTS);
+    for (int i = 0; i < 4; i++) arrows_[i] = arrow(s, static_cast<Arrow>(i));
     obd_ = label(s, 146, 2, 30, 12, kDim, LV_TEXT_ALIGN_RIGHT);
     ethernet_ = lv_image_create(s);
     lv_image_set_src(ethernet_, &cp0_status_ethernet);
@@ -96,7 +104,7 @@ Shell::Shell(platform::Bluetooth& bt, obd::Session& session) : bt_(bt), session_
     battery_ = tab(&cp0_status_battery_background, kWidth - 37, 36);
     look_at_device();
     for (int i = 0; i < kRows; i++) {
-        const int y = kTitleHeight + 1 + i * kRowHeight;
+        const int y = kTitleHeight + i * kRowHeight;
         bar_[i] = box(s, 0, y, kWidth, kRowHeight, kChosen);
         text_[i] = label(s, 6, y + 1, 186, 12, kText);
         value_[i] = label(s, 150, y + 1, 164, 12, kDim, LV_TEXT_ALIGN_RIGHT);
@@ -107,11 +115,18 @@ Shell::Shell(platform::Bluetooth& bt, obd::Session& session) : bt_(bt), session_
     amps_ = label(s, 210, 24, 104, 18, kText, LV_TEXT_ALIGN_RIGHT);
     chart_ = box(s, 6, kChartTop, kChartWidth, kChartHeight, kBlack);
     for (auto& b : bars_) b = box(chart_, 0, 0, 2, 3, kLit);
-    blocks_ = label(s, 6, 104, 308, 12, kText);
-    more_ = label(s, 6, 121, 308, 12, kDim);
-    more2_ = label(s, 6, 138, 308, 12, kDim);
-    input_ = label(s, 6, 141, 308, 12, kLit);
-    hint_ = label(s, 6, 156, 308, 10, kDim);
+    blocks_ = label(s, 6, 92, 308, 12, kText);
+    more_ = label(s, 6, 109, 308, 12, kDim);
+    more2_ = label(s, 6, 125, 308, 12, kDim);
+    input_ = label(s, 6, 126, 308, 12, kLit);
+    for (int i = 0; i < kTabs; i++) {
+        words_[i] = label(s, kKeyX[i] - 27, kHeight - kNavHeight + 4, 54, 12, kDim, LV_TEXT_ALIGN_CENTER);
+        set(words_[i], kWords[i]);
+        marks_[i] = box(s, kKeyX[i] - 20, kHeight - 3, 40, 2, kLit);
+    }
+    said_line_ = label(s, 0, kHeight - kNavHeight - 18, kWidth, 12, kWarn, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_style_bg_color(said_line_, lv_color_hex(kCard), 0);
+    lv_obj_set_style_bg_opa(said_line_, LV_OPA_COVER, 0);
     over_ = box(s, 10, 22, 300, 126, kCard);
     lv_obj_set_style_border_width(over_, 1, 0);
     lv_obj_set_style_border_color(over_, lv_color_hex(kLit), 0);
@@ -141,9 +156,7 @@ std::vector<Shell::Row> Shell::rows() const {
         std::string name = saved_.empty() ? "choose one" : saved_;
         for (const auto& d : state_.devices) if (!saved_.empty() && d.address == saved_) name = d.name;
         v.push_back({"Adapter", name, kDim});
-        v.push_back({"Hybrid battery", "", kDim});
-        v.push_back({"Trouble codes", "", kDim});
-        v.push_back({"Console", session_.waiting() ? std::to_string(session_.waiting()) + " waiting" : "", kDim});
+        v.push_back({"Check again", session_.waiting() ? std::to_string(session_.waiting()) + " waiting" : "", kDim});
         /* What works, in the order that it has to: the first that does not is
          * where the trouble is. */
         const auto& h = health_;
@@ -218,6 +231,37 @@ void Shell::open(Page p) {
     draw();
 }
 
+int Shell::tab_of(Page p) const {
+    switch (p) {
+    case Page::Home:    return 0;
+    case Page::Battery: return 1;
+    case Page::Codes: case Page::Scan: return 2;
+    case Page::Console: return 3;
+    default:            return 4;
+    }
+}
+
+void Shell::tab(int i) {
+    static constexpr Page kPages[kTabs] = {Page::Home, Page::Battery, Page::Codes, Page::Console, Page::Adapters};
+    const Page p = kPages[i];
+    if (p == page_) return;
+    if (p == Page::Battery) rounds_ = 0;
+    if (p == Page::Codes && page_ != Page::Scan) codes_due_ = true;
+    open(p);
+}
+
+bool Shell::opens() const {
+    if (page_ == Page::Home) return cursor_ == 0;
+    if (page_ == Page::Codes) return cursor_ == 1;
+    /* Only one that is paired has a page: right does not pair. */
+    const size_t i = static_cast<size_t>(cursor_ - 2);
+    return page_ == Page::Adapters && cursor_ >= 2 && i < state_.devices.size() && state_.devices[i].paired;
+}
+
+void Shell::leave() {
+    if (page_ != Page::Home) open(page_ == Page::Device ? Page::Adapters : page_ == Page::Scan ? Page::Codes : Page::Home);
+}
+
 void Shell::go(const std::string& path, bool pair) {
     const auto* d = device(path);
     if (!d || !state_.busy.empty()) return;
@@ -230,16 +274,10 @@ void Shell::go(const std::string& path, bool pair) {
 void Shell::enter() {
     if (page_ == Page::Home) {
         if (cursor_ == 0) return open(Page::Adapters);
-        if (cursor_ == 3) return open(Page::Console);
         if (!health_.linked) return say("No adapter is connected");
-        if (cursor_ == 1) {
-            open(Page::Battery);
-            rounds_ = 0;
-        } else if (cursor_ == 2) {
-            open(Page::Codes);
-            ask_codes();
-        }
+        session_.check();
     } else if (page_ == Page::Codes) {
+        if (cursor_ == 0 && !health_.linked) return say("No adapter is connected");
         if (cursor_ == 0 && !session_.waiting()) ask_codes();
         if (cursor_ == 1) open(Page::Scan);
     } else if (page_ == Page::Scan) {
@@ -294,6 +332,7 @@ void Shell::ask_battery() {
 }
 
 void Shell::ask_codes() {
+    codes_due_ = false;
     /* The number of the last answer yet, to know the new ones from old. */
     codes_from_ = 0;
     for (const char* c : {"03", "07", "0A"}) {
@@ -331,6 +370,8 @@ void Shell::tick() {
         if (!health_.linked) rounds_ = 0;       /* and from the header, when it is back */
         ask_battery();
     }
+    /* What the page before had asked goes first; and with no adapter, when there is. */
+    if (page_ == Page::Codes && codes_due_ && health_.linked && health_.checked && !session_.waiting()) ask_codes();
     std::string why;
     const BtNote n = bt_.take_note(why);
     if (n == BtNote::Connected && !by_itself_) {
@@ -385,14 +426,40 @@ void Shell::look_at_device() {
     lv_obj_set_style_text_color(battery_, lv_color_hex(d.battery_present && d.battery_charging ? 0xfff2a8 : 0xffffff), 0);
 }
 
+/* The title, and after it the arrows that do something. */
+void Shell::draw_title(const std::string& t, int rows) {
+    constexpr int kGap = 5;
+    bool on[4] = {rows > 1, rows > 1, inside(), opens()};
+    if (page_ == Page::Console) {
+        on[0] = recall_ > 0;
+        on[1] = recall_ < history_.size();
+        on[2] = back_ < static_cast<int>(lines_.size()) - kConsoleRows;
+        on[3] = back_ > 0;
+    }
+    if (prompt_.kind != BtPrompt::None) std::fill(std::begin(on), std::end(on), false);
+    int wide = 0;
+    for (int i = 0; i < 4; i++) if (on[i]) wide += arrow_w(static_cast<Arrow>(i)) + kGap;
+    lv_point_t size;
+    lv_text_get_size(&size, t.c_str(), font(14), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const int w = std::min<int>(size.x + 1, 140 - wide);
+    if (lv_obj_get_style_width(title_, LV_PART_MAIN) != w) lv_obj_set_width(title_, w);
+    set(title_, t);
+    int x = 6 + w + kGap;
+    for (int i = 0; i < 4; i++) {
+        show(arrows_[i], on[i]);
+        if (!on[i]) continue;
+        lv_obj_set_pos(arrows_[i], x, (kTitleHeight - arrow_h(static_cast<Arrow>(i))) / 2);
+        x += arrow_w(static_cast<Arrow>(i)) + kGap;
+    }
+}
+
 void Shell::draw() {
     static const char* const kTitles[] = {"Patraque", "Adapters", "", "Console", "Hybrid battery", "Trouble codes", "Full scan"};
     const auto* d = device(at_);
-    set(title_, page_ == Page::Device && d ? d->name : kTitles[static_cast<int>(page_)]);
     draw_header();
 
     const auto v = rows();
-    const int count = static_cast<int>(v.size()), pick = page_ == Page::Home ? 4 : page_ == Page::Device ? 2 : count;
+    const int count = static_cast<int>(v.size()), pick = page_ == Page::Home ? 2 : page_ == Page::Device ? 2 : count;
     cursor_ = std::clamp(cursor_, 0, std::max(0, pick - 1));
     const int first = std::clamp(cursor_ - kRows + 2, 0, std::max(0, count - kRows));
     for (int i = 0; i < kRows; i++) {
@@ -410,10 +477,16 @@ void Shell::draw() {
     draw_console();
     draw_battery();
     draw_prompt();
-    set(hint_, !said_.empty() ? said_ : page_ == Page::Console ? "Enter send   Tab Prius reads   Fn+arrows history   Esc"
-               : page_ == Page::Battery ? "Read only, and in the log   Esc back"
-               : page_ == Page::Home ? "F X move   Enter open   R check again   hold Esc to quit" : "F X move   Enter choose   Esc back");
-    lv_obj_set_style_text_color(hint_, lv_color_hex(said_.empty() ? kDim : kWarn), 0);
+    draw_title(page_ == Page::Device && d ? d->name : kTitles[static_cast<int>(page_)], pick);
+    for (int i = 0; i < kTabs; i++) {
+        const bool here = i == tab_of(page_);
+        lv_obj_set_style_text_color(words_[i], lv_color_hex(here ? kLit : kDim), 0);
+        show(marks_[i], here);
+    }
+    show(said_line_, !said_.empty());
+    set(said_line_, said_);
+    /* Not over what is being typed. */
+    lv_obj_set_y(said_line_, kHeight - kNavHeight - (page_ == Page::Console ? 36 : 18));
 }
 
 void Shell::draw_console() {
@@ -435,7 +508,7 @@ void Shell::draw_console() {
         set(line_[i], (l.kind == obd::Line::Sent ? "> " : l.kind == obd::Line::Note ? "    " : "  ") + l.text);
         lv_obj_set_style_text_color(line_[i], lv_color_hex(l.kind == obd::Line::Sent ? kLit : l.kind == obd::Line::Note ? kWarn : kText), 0);
     }
-    if (on) set(input_, "> " + command_ + "_");
+    if (on) set(input_, command_.empty() ? "> _   Tab: Prius reads" : "> " + command_ + "_");
 }
 
 void Shell::draw_battery() {
@@ -541,9 +614,10 @@ void Shell::prompt_key(uint32_t k) {
 }
 
 void Shell::console_key(uint32_t k) {
-    if (k == LV_KEY_ESC) {
+    if (command_.empty() && k >= '4' && k < '4' + kTabs) {
+        tab(static_cast<int>(k - '4'));
+    } else if (k == LV_KEY_ESC) {
         open(Page::Home);
-        cursor_ = 3;
     } else if (k == LV_KEY_ENTER) {
         if (command_.empty()) return;
         if (const auto why = session_.send(command_); !why.empty()) return say(why);
@@ -587,12 +661,18 @@ void Shell::key(uint32_t k, bool held) {
             const size_t i = static_cast<size_t>(cursor_ - 2);
             at_ = cursor_ >= 2 && i < state_.devices.size() ? state_.devices[i].path : "";
         }
+    } else if (k >= '4' && k < '4' + kTabs) {
+        tab(static_cast<int>(k - '4'));
+    } else if (right(k)) {
+        if (opens()) enter();
+    } else if (left(k)) {
+        if (inside()) leave();
     } else if (page_ == Page::Home && k == 'r') {
         session_.check();
     } else if (k == LV_KEY_ENTER) {
         enter();
     } else if (k == LV_KEY_ESC || k == LV_KEY_BACKSPACE) {
-        if (page_ != Page::Home) open(page_ == Page::Device ? Page::Adapters : page_ == Page::Scan ? Page::Codes : Page::Home);
+        leave();
     }
     draw();
 }

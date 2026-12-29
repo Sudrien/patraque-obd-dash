@@ -1,11 +1,20 @@
 /*
  * shell.h -- the screens: home, the adapters, one adapter, the console, and
- * whatever Bluetooth asks while pairing, which goes over all of them.
+ * whatever Bluetooth asks while pairing, which goes over all of them. A word is
+ * over each of keys 4 to 8, as in Defeatist:
+ *
+ *     4 home    5 battery    6 codes    7 console    8 adapter
+ *
+ * F X Z C, or Fn and an arrow, are up, down, left and right: those that do
+ * something are after the title. In the console, and while a PIN is typed, digits
+ * and letters are themselves; but no command begins with 4 to 8, so with
+ * nothing typed yet those still go to a page.
  *
  * SPDX-License-Identifier: MIT
  */
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -27,10 +36,16 @@ public:
 private:
     enum class Page { Home, Adapters, Device, Console, Battery, Codes, Scan };
     struct Row { std::string text, value; uint32_t colour; };
-    static constexpr int kRows = 7, kConsoleRows = 8, kBars = 64;
+    static constexpr int kRows = 6, kConsoleRows = 7, kTabs = 5, kBars = 64;
 
     std::vector<Row> rows() const;
     void open(Page p);
+    void tab(int i);            /* 0 for key 4 */
+    int tab_of(Page p) const;
+    bool opens() const;         /* right goes into the row */
+    bool inside() const { return page_ == Page::Device || page_ == Page::Scan; }
+    void leave();
+    void draw_title(const std::string& t, int rows);
     void enter();
     void draw();
     void draw_header();
@@ -70,12 +85,13 @@ private:
     int back_ = 0;              /* lines up from the last */
     uint32_t rounds_ = 0;       /* of the battery page's questions */
     uint64_t codes_from_ = 0;   /* answers after this one are the codes page's */
+    bool codes_due_ = false;    /* to be asked, once nothing else is */
     obd::Scan scan_;
     std::string command_;
     std::vector<std::string> history_;
     size_t recall_ = 0;
 
-    lv_obj_t *title_, *obd_, *ethernet_, *wifi_, *wifi_bars_[4], *time_, *battery_, *hint_, *input_, *over_, *over_text_;
+    lv_obj_t *title_, *arrows_[4], *words_[kTabs], *marks_[kTabs], *obd_, *ethernet_, *wifi_, *wifi_bars_[4], *time_, *battery_, *said_line_, *input_, *over_, *over_text_;
     lv_obj_t *bar_[kRows], *text_[kRows], *value_[kRows], *line_[kConsoleRows];
     lv_obj_t *charge_, *volts_, *amps_, *chart_, *bars_[kBars], *blocks_, *more_, *more2_;
 };

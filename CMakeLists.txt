@@ -80,6 +80,7 @@ add_executable(patraque
     src/platform/device_status.cpp
     src/platform/linux_input.cpp
     src/platform/screenshot_service.cpp
+    src/ui/arrow.cpp
     src/ui/fonts.cpp
     src/ui/shell.cpp
     src/ui/store_assets/cp0_status_ethernet.c

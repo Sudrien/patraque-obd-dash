@@ -12,9 +12,23 @@ The header has the network, the time and the CardputerZero's own battery, as
 the launcher's does. *OBD* there is grey with no adapter, amber with an adapter
 and no answer from the car, and green when the car answers.
 
+## Keys
+
+| Key | |
+| --- | --- |
+| 4 5 6 7 8 | home, battery, codes, console, adapter: the words over them |
+| F X Z C, or Fn and an arrow | up, down, left, right: those that do something are shown after the title, in the red they are printed in |
+| Enter | open, choose |
+| Esc | back; held, exit |
+| R | on home: check the adapter and the car again |
+
+As in [Defeatist](https://github.com/Sudrien/defeatist-music-player). In the console
+and a PIN, letters and digits are typed; but no command begins with 4 to 8, so
+with nothing typed yet those still change the page.
+
 ## Pairing
 
-*Adapter*, *Search*, then Enter on yours. Those named as ELM327s usually are
+*Adapter* (8), *Search*, then Enter on yours. Those named as ELM327s usually are
 have a tick and come first; one that gives no name is shown by its address.
 The PIN is mostly 1234 or 0000: Tab goes through them, or type another. The
 adapter is remembered, and tried every ten seconds while it is not there.
@@ -112,7 +126,7 @@ The `.deb` is made by GitHub (`.github/workflows/deb.yml`) for a `v*` tag, as
 
 - `src/obd`: the ELM327, with nothing of the board's in it.
 - `src/platform/bluetooth`: from defeatist-music-player, for a serial port.
-  `src/ui/fonts`, `src/ui/style.h`: its as well.
+  `src/ui/arrow`, `src/ui/fonts`, `src/ui/style.h`: its as well.
 - `src/config`, `cmake/toolchains`, and `device_status`, `linux_input` and
   `screenshot_service` in `src/platform`, and `src/ui/store_assets`: M5Stack's, MIT (`LICENSE.template`), by way of the same.
 - LVGL, MIT, is fetched when building.
