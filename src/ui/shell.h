@@ -1,13 +1,17 @@
 /*
- * shell.h -- the screens: home, the adapters, one adapter, the console, and
+ * shell.h -- the screens: the battery, the engine, codes, the console, and
  * whatever Bluetooth asks while pairing, which goes over all of them. A word is
  * over each of keys 4 to 8, as in Defeatist:
  *
- *     4 home    5 battery    6 codes    7 console    8 adapter
+ *     4 battery    5 engine    6 codes    7 scan    8 console
+ *     4 adapter
+ *
+ * 3 and 9 are the row of words before and the next, and open nothing: at the
+ * edge over them is a mark if there is one.
  *
  * F X Z C, or Fn and an arrow, are up, down, left and right: those that do
  * something are after the title. In the console, and while a PIN is typed, digits
- * and letters are themselves; but no command begins with 4 to 8, so with
+ * and letters are themselves; but no command begins with 3 to 9, so with
  * nothing typed yet those still go to a page.
  *
  * SPDX-License-Identifier: MIT
@@ -34,16 +38,19 @@ public:
     bool quitting() const { return quit_; }
 
 private:
-    enum class Page { Home, Adapters, Device, Console, Battery, Codes, Scan };
+    enum class Page { Adapters, Device, Console, Battery, Engine, Codes, Scan };
+    struct Tab { Page page; const char* word; };
     struct Row { std::string text, value; uint32_t colour; };
-    static constexpr int kRows = 6, kConsoleRows = 7, kTabs = 5, kBars = 64;
+    static constexpr int kRows = 6, kConsoleRows = 7, kKeys = 5, kValues = 12, kBars = 64;
 
     std::vector<Row> rows() const;
     void open(Page p);
-    void tab(int i);            /* 0 for key 4 */
-    int tab_of(Page p) const;
+    static const std::vector<Tab>& tabs();
+    static int tab_of(Page p);
+    bool tab_key(uint32_t k);   /* false if it is none of 3 to 9 */
     bool opens() const;         /* right goes into the row */
-    bool inside() const { return page_ == Page::Device || page_ == Page::Scan; }
+    bool inside() const { return page_ == Page::Device; }
+    int first_device() const { return health_.linked ? 4 : 2; }     /* its row */
     void leave();
     void draw_title(const std::string& t, int rows);
     void enter();
@@ -53,7 +60,11 @@ private:
     void draw_console();
     void draw_prompt();
     void draw_battery();
+    void draw_engine();
     void ask_battery();         /* what the page shows, again */
+    void ask_engine();
+    enum class Given { NotKnown, No, Yes };
+    Given given(uint8_t pid) const;
     void ask_codes();
     void ask_everyone();        /* the adapter back from one ECU to all */
     void prompt_key(uint32_t k);
@@ -67,7 +78,8 @@ private:
     obd::Session& session_;
     platform::BtState state_;
     obd::Health health_;
-    Page page_ = Page::Home;
+    Page page_ = Page::Battery;
+    int row_ = 0;               /* of words */
     int cursor_ = 0;
     std::string at_;            /* the device under the cursor, or open */
     std::string saved_;         /* the address to go back to */
@@ -83,7 +95,8 @@ private:
     std::vector<obd::Line> lines_;
     uint64_t version_ = 0;
     int back_ = 0;              /* lines up from the last */
-    uint32_t rounds_ = 0;       /* of the battery page's questions */
+    uint32_t rounds_ = 0;       /* of the battery's or the engine's questions */
+    size_t slow_ = 0;           /* the engine's next that is not asked each time */
     uint64_t codes_from_ = 0;   /* answers after this one are the codes page's */
     bool codes_due_ = false;    /* to be asked, once nothing else is */
     obd::Scan scan_;
@@ -91,9 +104,10 @@ private:
     std::vector<std::string> history_;
     size_t recall_ = 0;
 
-    lv_obj_t *title_, *arrows_[4], *words_[kTabs], *marks_[kTabs], *obd_, *ethernet_, *wifi_, *wifi_bars_[4], *time_, *battery_, *said_line_, *input_, *over_, *over_text_;
+    lv_obj_t *title_, *arrows_[4], *words_[kKeys], *marks_[kKeys], *before_, *after_, *obd_, *ethernet_, *wifi_, *wifi_bars_[4], *time_, *battery_, *said_line_, *input_, *over_, *over_text_;
     lv_obj_t *bar_[kRows], *text_[kRows], *value_[kRows], *line_[kConsoleRows];
     lv_obj_t *charge_, *volts_, *amps_, *chart_, *bars_[kBars], *blocks_, *more_, *more2_;
+    lv_obj_t *name_[kValues], *number_[kValues];
 };
 
 } // namespace ui

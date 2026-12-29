@@ -24,7 +24,6 @@ constexpr uint32_t kRetryMs = 10000, kSaidMs = 5000, kLookMs = 2000;
 constexpr int kRowHeight = 20, kLineHeight = 15;
 /* The keys' centres under the screen, in its pixels (the sibling apps'). */
 constexpr int kKeyX[] = {54, 109, 162, 213, 266};
-constexpr const char* kWords[] = {"home", "battery", "codes", "console", "adapter"};
 constexpr int kChartTop = 48, kChartHeight = 42, kChartWidth = 308;
 
 lv_obj_t* box(lv_obj_t* on, int x, int y, int w, int h, uint32_t colour) {
@@ -119,11 +118,19 @@ Shell::Shell(platform::Bluetooth& bt, obd::Session& session) : bt_(bt), session_
     more_ = label(s, 6, 109, 308, 12, kDim);
     more2_ = label(s, 6, 125, 308, 12, kDim);
     input_ = label(s, 6, 126, 308, 12, kLit);
-    for (int i = 0; i < kTabs; i++) {
+    for (int i = 0; i < kValues; i++) {
+        const int x = 6 + i % 2 * 160, y = 46 + i / 2 * 16;
+        name_[i] = label(s, x, y, 76, 12, kDim);
+        number_[i] = label(s, x + 66, y, 82, 12, kText, LV_TEXT_ALIGN_RIGHT);
+    }
+    for (int i = 0; i < kKeys; i++) {
         words_[i] = label(s, kKeyX[i] - 27, kHeight - kNavHeight + 4, 54, 12, kDim, LV_TEXT_ALIGN_CENTER);
-        set(words_[i], kWords[i]);
         marks_[i] = box(s, kKeyX[i] - 20, kHeight - 3, 40, 2, kLit);
     }
+    before_ = label(s, 3, kHeight - kNavHeight + 4, 16, 12, kText);
+    after_ = label(s, kWidth - 19, kHeight - kNavHeight + 4, 16, 12, kText, LV_TEXT_ALIGN_RIGHT);
+    set(before_, LV_SYMBOL_LEFT);
+    set(after_, LV_SYMBOL_RIGHT);
     said_line_ = label(s, 0, kHeight - kNavHeight - 18, kWidth, 12, kWarn, LV_TEXT_ALIGN_CENTER);
     lv_obj_set_style_bg_color(said_line_, lv_color_hex(kCard), 0);
     lv_obj_set_style_bg_opa(said_line_, LV_OPA_COVER, 0);
@@ -137,7 +144,7 @@ Shell::Shell(platform::Bluetooth& bt, obd::Session& session) : bt_(bt), session_
     lv_obj_set_style_text_color(over_text_, lv_color_hex(kText), 0);
     lv_obj_set_style_text_align(over_text_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(over_text_, "");
-    draw();
+    open(saved_.empty() ? Page::Adapters : Page::Battery);
 }
 
 const platform::BtDevice* Shell::device(const std::string& path) const {
@@ -152,23 +159,17 @@ void Shell::say(const std::string& s) {
 
 std::vector<Shell::Row> Shell::rows() const {
     std::vector<Row> v;
-    if (page_ == Page::Home) {
-        std::string name = saved_.empty() ? "choose one" : saved_;
-        for (const auto& d : state_.devices) if (!saved_.empty() && d.address == saved_) name = d.name;
-        v.push_back({"Adapter", name, kDim});
-        v.push_back({"Check again", session_.waiting() ? std::to_string(session_.waiting()) + " waiting" : "", kDim});
-        /* What works, in the order that it has to: the first that does not is
-         * where the trouble is. */
+    if (page_ == Page::Adapters) {
         const auto& h = health_;
-        v.push_back({"  Bluetooth", !state_.here ? "not there" : !state_.powered ? "off" : h.linked ? "connected"
-                     : !state_.busy.empty() ? "connecting" : want_ ? "will try again" : "not connected", h.linked ? kLit : kWarn});
-        v.push_back({"  ELM327", !h.linked ? "-" : h.adapter.empty() ? h.checked ? "does not say it is one" : "asking"
-                     : h.adapter + (h.volts.empty() ? "" : ", " + h.volts), !h.adapter.empty() ? kLit : kDim});
-        v.push_back({"  Car", !h.linked ? "-" : car(h.car, h.checked), h.car == obd::Car::Answers ? kLit : h.checked ? kWarn : kDim});
-    } else if (page_ == Page::Adapters) {
-        v.push_back({"Bluetooth", !state_.here ? "not there" : state_.powered ? "on" : "off", kDim});
+        v.push_back({"Bluetooth", !state_.here ? "not there" : !state_.powered ? "off" : h.linked ? "on"
+                     : !state_.busy.empty() ? "connecting" : want_ ? "will try again" : "on", state_.powered ? kDim : kWarn});
         if (!state_.powered) return v;
         v.push_back({"Search", state_.searching ? "searching" : LV_SYMBOL_RIGHT, state_.searching ? kLit : kDim});
+        /* The first that does not work is where the trouble is. */
+        if (h.linked) {
+            v.push_back({"ELM327", h.adapter.empty() ? h.checked ? "does not say it is one" : "asking" : h.adapter + (h.volts.empty() ? "" : ", " + h.volts), !h.adapter.empty() ? kLit : kDim});
+            v.push_back({"Car", car(h.car, h.checked), h.car == obd::Car::Answers ? kLit : h.checked ? kWarn : kDim});
+        }
         for (const auto& d : state_.devices) {
             const bool busy = d.path == state_.busy;
             const std::string signal = d.rssi > -999 ? std::to_string(d.rssi) + " dBm  " : "";
@@ -186,7 +187,6 @@ std::vector<Shell::Row> Shell::rows() const {
     }
     if (page_ == Page::Codes) {
         v.push_back({"Read again", !health_.linked ? "not connected" : session_.waiting() ? "reading" : LV_SYMBOL_RIGHT, session_.waiting() ? kLit : kDim});
-        v.push_back({"Full scan", LV_SYMBOL_RIGHT, kDim});
         static const struct { const char *header, *command, *name, *kind; } k[] = {
             {"7DF", "03", "Stored", "stored"}, {"7DF", "07", "Pending", "pending"}, {"7DF", "0A", "Permanent", "permanent"}, {"7D2", "1903", "Hybrid system", "hybrid"}};
         for (const auto& x : k) {
@@ -227,39 +227,54 @@ void Shell::open(Page p) {
     if (page_ == Page::Scan && p != Page::Scan) scan_.stop(session_);
     page_ = p;
     cursor_ = 0;
+    row_ = tab_of(p) / kKeys;
     platform::set_text_entry(p == Page::Console);
     draw();
 }
 
-int Shell::tab_of(Page p) const {
-    switch (p) {
-    case Page::Home:    return 0;
-    case Page::Battery: return 1;
-    case Page::Codes: case Page::Scan: return 2;
-    case Page::Console: return 3;
-    default:            return 4;
-    }
+const std::vector<Shell::Tab>& Shell::tabs() {
+    static const std::vector<Tab> v = {
+        {Page::Battery, "battery"}, {Page::Engine, "engine"}, {Page::Codes, "codes"}, {Page::Scan, "scan"}, {Page::Console, "console"},
+        {Page::Adapters, "adapter"},
+    };
+    return v;
 }
 
-void Shell::tab(int i) {
-    static constexpr Page kPages[kTabs] = {Page::Home, Page::Battery, Page::Codes, Page::Console, Page::Adapters};
-    const Page p = kPages[i];
-    if (p == page_) return;
-    if (p == Page::Battery) rounds_ = 0;
-    if (p == Page::Codes && page_ != Page::Scan) codes_due_ = true;
+int Shell::tab_of(Page p) {
+    if (p == Page::Device) p = Page::Adapters;
+    for (size_t i = 0; i < tabs().size(); i++) if (tabs()[i].page == p) return static_cast<int>(i);
+    return 0;
+}
+
+bool Shell::tab_key(uint32_t k) {
+    if (k < '3' || k > '9') return false;
+    const int last = (static_cast<int>(tabs().size()) - 1) / kKeys;
+    if (k == '3' || k == '9') {
+        row_ = std::clamp(row_ + (k == '9' ? 1 : -1), 0, last);
+        return true;
+    }
+    const size_t i = static_cast<size_t>(row_ * kKeys) + (k - '4');
+    if (i >= tabs().size() || tabs()[i].page == page_) return true;
+    const Page p = tabs()[i].page;
+    if (p == Page::Battery || p == Page::Engine) rounds_ = 0;
+    if (p == Page::Codes) codes_due_ = true;
+    if (p == Page::Adapters) at_.clear();
     open(p);
+    return true;
 }
 
 bool Shell::opens() const {
-    if (page_ == Page::Home) return cursor_ == 0;
-    if (page_ == Page::Codes) return cursor_ == 1;
     /* Only one that is paired has a page: right does not pair. */
-    const size_t i = static_cast<size_t>(cursor_ - 2);
-    return page_ == Page::Adapters && cursor_ >= 2 && i < state_.devices.size() && state_.devices[i].paired;
+    const size_t i = static_cast<size_t>(cursor_ - first_device());
+    return page_ == Page::Adapters && cursor_ >= first_device() && i < state_.devices.size() && state_.devices[i].paired;
 }
 
+/* Out of an adapter to the others, and from any other page to the first. */
 void Shell::leave() {
-    if (page_ != Page::Home) open(page_ == Page::Device ? Page::Adapters : page_ == Page::Scan ? Page::Codes : Page::Home);
+    if (page_ == Page::Battery) return;
+    if (page_ == Page::Device) return open(Page::Adapters);
+    rounds_ = 0;
+    open(Page::Battery);
 }
 
 void Shell::go(const std::string& path, bool pair) {
@@ -272,14 +287,9 @@ void Shell::go(const std::string& path, bool pair) {
 }
 
 void Shell::enter() {
-    if (page_ == Page::Home) {
-        if (cursor_ == 0) return open(Page::Adapters);
-        if (!health_.linked) return say("No adapter is connected");
-        session_.check();
-    } else if (page_ == Page::Codes) {
+    if (page_ == Page::Codes) {
         if (cursor_ == 0 && !health_.linked) return say("No adapter is connected");
         if (cursor_ == 0 && !session_.waiting()) ask_codes();
-        if (cursor_ == 1) open(Page::Scan);
     } else if (page_ == Page::Scan) {
         if (cursor_ != 0) return;
         if (scan_.running()) scan_.stop(session_);
@@ -287,7 +297,8 @@ void Shell::enter() {
     } else if (page_ == Page::Adapters) {
         if (cursor_ == 0) return bt_.power(!state_.powered);
         if (cursor_ == 1) return bt_.search(!state_.searching);
-        const size_t i = static_cast<size_t>(cursor_ - 2);
+        if (cursor_ < first_device()) return session_.check();
+        const size_t i = static_cast<size_t>(cursor_ - first_device());
         if (i >= state_.devices.size()) return;
         const auto d = state_.devices[i];
         if (!d.paired) return go(d.path, true);
@@ -331,6 +342,33 @@ void Shell::ask_battery() {
     rounds_++;
 }
 
+Shell::Given Shell::given(uint8_t pid) const {
+    static const char* const kLists[] = {"0100", "0120", "0140"};
+    uint64_t n = 0;
+    const auto l = session_.answer("7DF", kLists[(pid - 1) / 32], n);
+    return !n ? Given::NotKnown : obd::gives(l, pid) ? Given::Yes : Given::No;
+}
+
+/* Turns, speed and load each time, and two of the others in turn: only those
+ * that the car says it has. */
+void Shell::ask_engine() {
+    if (!health_.linked || !health_.checked || session_.waiting()) return;
+    if (rounds_++ == 0) {
+        ask_everyone();
+        for (const char* c : {"0100", "0120", "0140"}) session_.send(c);
+        return;
+    }
+    const auto& all = obd::engine_values();
+    const auto fast = [](const obd::Value& v) { return v.pid == 0x0c || v.pid == 0x0d || v.pid == 0x04; };
+    for (const auto& v : all) if (fast(v) && given(v.pid) == Given::Yes) session_.send(v.command());
+    for (size_t tried = 0, sent = 0; tried < all.size() && sent < 2; tried++) {
+        const auto& v = all[slow_++ % all.size()];
+        if (fast(v) || given(v.pid) != Given::Yes) continue;
+        session_.send(v.command());
+        sent++;
+    }
+}
+
 void Shell::ask_codes() {
     codes_due_ = false;
     /* The number of the last answer yet, to know the new ones from old. */
@@ -370,6 +408,10 @@ void Shell::tick() {
         if (!health_.linked) rounds_ = 0;       /* and from the header, when it is back */
         ask_battery();
     }
+    if (page_ == Page::Engine) {
+        if (!health_.linked) rounds_ = 0;
+        ask_engine();
+    }
     /* What the page before had asked goes first; and with no adapter, when there is. */
     if (page_ == Page::Codes && codes_due_ && health_.linked && health_.checked && !session_.waiting()) ask_codes();
     std::string why;
@@ -394,9 +436,11 @@ void Shell::tick() {
         platform::set_text_entry(prompt_.kind == BtPrompt::Type || (prompt_.kind == BtPrompt::None && page_ == Page::Console));
     }
     /* A list that grows keeps the cursor on the same one. */
-    if (page_ == Page::Adapters && cursor_ >= 2 && !at_.empty()) {
-        for (size_t i = 0; i < state_.devices.size(); i++) if (state_.devices[i].path == at_) cursor_ = static_cast<int>(i) + 2;
+    if (page_ == Page::Adapters && !at_.empty()) {
+        for (size_t i = 0; i < state_.devices.size(); i++) if (state_.devices[i].path == at_) cursor_ = static_cast<int>(i) + first_device();
     }
+    /* It was on the ELM327's row or the car's, and they are gone: not on a device. */
+    if (page_ == Page::Adapters && at_.empty() && cursor_ >= first_device()) cursor_ = 1;
     if (!said_.empty() && lv_tick_elaps(said_at_) > kSaidMs) said_.clear();
     draw();
 }
@@ -454,12 +498,12 @@ void Shell::draw_title(const std::string& t, int rows) {
 }
 
 void Shell::draw() {
-    static const char* const kTitles[] = {"Patraque", "Adapters", "", "Console", "Hybrid battery", "Trouble codes", "Full scan"};
+    static const char* const kTitles[] = {"Adapters", "", "Console", "Hybrid battery", "Engine", "Trouble codes", "Full scan"};
     const auto* d = device(at_);
     draw_header();
 
     const auto v = rows();
-    const int count = static_cast<int>(v.size()), pick = page_ == Page::Home ? 2 : page_ == Page::Device ? 2 : count;
+    const int count = static_cast<int>(v.size()), pick = page_ == Page::Device ? 2 : count;
     cursor_ = std::clamp(cursor_, 0, std::max(0, pick - 1));
     const int first = std::clamp(cursor_ - kRows + 2, 0, std::max(0, count - kRows));
     for (int i = 0; i < kRows; i++) {
@@ -476,13 +520,19 @@ void Shell::draw() {
     }
     draw_console();
     draw_battery();
+    draw_engine();
     draw_prompt();
     draw_title(page_ == Page::Device && d ? d->name : kTitles[static_cast<int>(page_)], pick);
-    for (int i = 0; i < kTabs; i++) {
-        const bool here = i == tab_of(page_);
+    const auto& all = tabs();
+    for (int i = 0; i < kKeys; i++) {
+        const size_t at = static_cast<size_t>(row_ * kKeys + i);
+        const bool here = static_cast<int>(at) == tab_of(page_);
+        set(words_[i], at < all.size() ? all[at].word : "");
         lv_obj_set_style_text_color(words_[i], lv_color_hex(here ? kLit : kDim), 0);
         show(marks_[i], here);
     }
+    show(before_, row_ > 0);
+    show(after_, static_cast<size_t>((row_ + 1) * kKeys) < all.size());
     show(said_line_, !said_.empty());
     set(said_line_, said_);
     /* Not over what is being typed. */
@@ -513,7 +563,10 @@ void Shell::draw_console() {
 
 void Shell::draw_battery() {
     const bool on = page_ == Page::Battery;
-    for (lv_obj_t* o : {charge_, volts_, amps_, chart_, blocks_, more_, more2_}) show(o, on);
+    /* The first three, and the words for no adapter, are the engine's too. */
+    for (lv_obj_t* o : {charge_, volts_, amps_}) show(o, on || page_ == Page::Engine);
+    show(blocks_, on || (page_ == Page::Engine && !health_.linked));
+    for (lv_obj_t* o : {chart_, more_, more2_}) show(o, on);
     if (!on) return;
     uint64_t n = 0;
     const auto of = [&](const char* c) { return session_.answer("7D2", c, n); };
@@ -583,6 +636,31 @@ void Shell::draw_battery() {
     set(more2_, s);
 }
 
+void Shell::draw_engine() {
+    const bool on = page_ == Page::Engine;
+    for (int i = 0; i < kValues; i++) {
+        show(name_[i], on && health_.linked);
+        show(number_[i], on && health_.linked);
+    }
+    if (!on) return;
+    set(blocks_, "Not connected");
+    const auto& all = obd::engine_values();
+    for (size_t i = 0; i < all.size() && i < kValues + 3; i++) {
+        const auto& v = all[i];
+        uint64_t n = 0;
+        const auto is = obd::value_of(session_.answer("7DF", v.command(), n), v);
+        const bool none = given(v.pid) == Given::No;
+        char b[32];
+        if (is) std::snprintf(b, sizeof b, "%.*f %s", v.digits, *is, v.unit);
+        else std::snprintf(b, sizeof b, i < 3 ? "-- %s" : none ? "not given" : "--", v.unit);
+        lv_obj_t* const big[] = {charge_, volts_, amps_};
+        set(i < 3 ? big[i] : number_[i - 3], b);
+        if (i < 3) continue;
+        set(name_[i - 3], v.name);
+        lv_obj_set_style_text_color(number_[i - 3], lv_color_hex(is ? kText : kDim), 0);
+    }
+}
+
 void Shell::draw_prompt() {
     show(over_, prompt_.kind != BtPrompt::None);
     std::string s;
@@ -614,10 +692,10 @@ void Shell::prompt_key(uint32_t k) {
 }
 
 void Shell::console_key(uint32_t k) {
-    if (command_.empty() && k >= '4' && k < '4' + kTabs) {
-        tab(static_cast<int>(k - '4'));
+    if (command_.empty() && tab_key(k)) {
+        /* It was. */
     } else if (k == LV_KEY_ESC) {
-        open(Page::Home);
+        leave();
     } else if (k == LV_KEY_ENTER) {
         if (command_.empty()) return;
         if (const auto why = session_.send(command_); !why.empty()) return say(why);
@@ -658,16 +736,16 @@ void Shell::key(uint32_t k, bool held) {
     } else if (up(k) || down(k)) {
         cursor_ += up(k) ? -1 : 1;
         if (page_ == Page::Adapters) {
-            const size_t i = static_cast<size_t>(cursor_ - 2);
-            at_ = cursor_ >= 2 && i < state_.devices.size() ? state_.devices[i].path : "";
+            const size_t i = static_cast<size_t>(cursor_ - first_device());
+            at_ = cursor_ >= first_device() && i < state_.devices.size() ? state_.devices[i].path : "";
         }
-    } else if (k >= '4' && k < '4' + kTabs) {
-        tab(static_cast<int>(k - '4'));
+    } else if (tab_key(k)) {
+        /* It was. */
     } else if (right(k)) {
         if (opens()) enter();
     } else if (left(k)) {
         if (inside()) leave();
-    } else if (page_ == Page::Home && k == 'r') {
+    } else if (page_ == Page::Adapters && k == 'r') {
         session_.check();
     } else if (k == LV_KEY_ENTER) {
         enter();

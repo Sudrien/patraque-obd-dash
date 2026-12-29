@@ -1,10 +1,10 @@
 # Patraque
 
 An OBD-II dash for the M5Stack CardputerZero and a Classic Bluetooth ELM327.
-It shows the hybrid battery of a 2016 Prius, reads trouble codes, and has a
+It shows the hybrid battery of a 2016 Prius and the engine's values, reads trouble codes, and has a
 console; it only reads. Not yet tried on a board, or in a car.
 
-![Home](screenshots/home.png) ![Adapters](screenshots/adapters.png) ![PIN](screenshots/pin.png) ![Battery](screenshots/battery.png) ![Codes](screenshots/codes.png) ![Scan](screenshots/scan.png) ![Console](screenshots/console.png)
+![Battery](screenshots/battery.png) ![Engine](screenshots/engine.png) ![Codes](screenshots/codes.png) ![Scan](screenshots/scan.png) ![Console](screenshots/console.png) ![Adapters](screenshots/adapters.png) ![PIN](screenshots/pin.png)
 
 *Pictures from the PC build, with a pretend adapter; network, battery and values are made up.*
 
@@ -16,26 +16,27 @@ and no answer from the car, and green when the car answers.
 
 | Key | |
 | --- | --- |
-| 4 5 6 7 8 | home, battery, codes, console, adapter: the words over them |
+| 4 5 6 7 8 | the page whose word is over it: battery, engine, codes, scan, console; and in the second row adapter |
+| 3, 9 | the row of words before, and the next. A mark at that edge says that there is one |
 | F X Z C, or Fn and an arrow | up, down, left, right: those that do something are shown after the title, in the red they are printed in |
 | Enter | open, choose |
-| Esc | back; held, exit |
-| R | on home: check the adapter and the car again |
+| Esc | out of an adapter, and from other pages to the battery; held, exit |
+| R | on adapter: check the adapter and the car again |
 
 As in [Defeatist](https://github.com/Sudrien/defeatist-music-player). In the console
-and a PIN, letters and digits are typed; but no command begins with 4 to 8, so
+and a PIN, letters and digits are typed; but no command begins with 3 to 9, so
 with nothing typed yet those still change the page.
 
 ## Pairing
 
-*Adapter* (8), *Search*, then Enter on yours. Those named as ELM327s usually are
+*Adapter* (9, 4; with none remembered it is the first page), *Search*, then Enter on yours. Those named as ELM327s usually are
 have a tick and come first; one that gives no name is shown by its address.
 The PIN is mostly 1234 or 0000: Tab goes through them, or type another. The
 adapter is remembered, and tried every ten seconds while it is not there.
 Most adapters take one connection, so disconnect a phone from it first.
 
-Home then shows what works, in order: Bluetooth, the ELM327 and its voltage,
-the car. An adapter with a silent car usually means that the car is not on.
+The same page then shows what works, in order: Bluetooth, the ELM327 and its
+voltage, the car; Enter on either of those two checks them again. An adapter with a silent car usually means that the car is not on.
 
 BLE adapters are not supported.
 
@@ -50,13 +51,22 @@ amps are above 0 when charging is not known yet.
 
 It asks for as long as the page is open, all in the log.
 
+## Engine
+
+Standard OBD's values, so of other cars too: turns, speed, coolant, load, throttle,
+air flow, timing, fuel trims, the temperatures of the air going in, outside, the
+catalyst and the oil, fuel level, and the time since the start. The car says which
+of them it has, and only those are asked; the others are *not given*. Turns, speed
+and load are asked each time, and two of the others in turn. In a hybrid 0 rpm is
+an engine that is off, as it often is.
+
 ## Trouble codes
 
 Stored, pending and permanent codes that have to do with emissions, of those
 computers that answer standard OBD (`03`, `07`, `0A`), and the hybrid system's own
 (`1903` at 7D2). *No answer* is not *none*. It does not clear them.
 
-*Full scan* asks nine computers of a 2016 Prius, one after the other: engine 700,
+*Scan* asks nine computers of a 2016 Prius, one after the other: engine 700,
 transmission 701, hybrid 7D2, brakes 7B0, steering 7A1, airbags 780, instruments
 7C0, air conditioning 7C4 and driving support 791. **Do it parked.** It asks for
 the speed before each. Someone who moves in the car can make it say 1 km/h, so

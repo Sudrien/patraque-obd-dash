@@ -66,6 +66,21 @@ static void words() {
     const auto c56 = obd::cells_of(l);
     CHECK(c56.size() == 56 && std::fabs(c56[55] - 0xC037 * 0.000076) < 1e-9, "%zu cells", c56.size());
 
+    /* A value of each kind, and which there are. */
+    const auto now = [](const char* name, std::vector<std::string> l) {
+        for (const auto& v : obd::engine_values()) if (std::string(name) == v.name) return obd::value_of(l, v).value_or(-999);
+        return -998.0;
+    };
+    CHECK(now("Engine", {"7E8 04 41 0C 14 50"}) == 1300 && now("Speed", {"7E8 03 41 0D 1E"}) == 30 && now("Coolant", {"7E8 03 41 05 00"}) == -40, "turns, speed, coolant");
+    CHECK(now("Load", {"7E8 03 41 04 FF"}) == 100 && now("Timing", {"7E8 03 41 0E 9A"}) == 13 && now("Short trim", {"7E8 03 41 06 00"}) == -100 && now("Long trim", {"7E8 03 41 07 80"}) == 0, "load, timing, trims");
+    CHECK(now("Air flow", {"7E8 04 41 10 02 6C"}) == 6.2 && now("Catalyst", {"7E8 04 41 3C 13 EC"}) == 470 && now("Run time", {"7E8 04 41 1F 04 D8"}) == 20, "air, catalyst, time");
+    CHECK(now("Load", {"7EA 03 41 04 00", "7E8 03 41 04 FF"}) == 100 && now("Load", {"7E8 03 41 04 FF", "7EA 03 41 04 00"}) == 100 && now("Load", {"7EA 03 41 04 FF"}) == 100, "the engine's comes first");
+    CHECK(now("Engine", {"7E8 03 41 0C 14"}) == -999 && now("Engine", {"NO DATA"}) == -999 && now("Engine", {"7E8 03 41 0D 1E"}) == -999, "what is no answer");
+    CHECK(obd::gives({"7E8 06 41 00 BE 3F A8 13"}, 0x0c) && !obd::gives({"7E8 06 41 00 BE 3F A8 13"}, 0x02) && obd::gives({"7E8 06 41 00 BE 3F A8 13"}, 0x20), "0100");
+    CHECK(!obd::gives({"7E8 06 41 20 90 15 F0 15"}, 0x2f) && obd::gives({"7E8 06 41 20 90 15 F0 15"}, 0x3c) && !obd::gives({"7E8 06 41 00 FF FF FF FF"}, 0x2f) && !obd::gives({"NO DATA"}, 0x0c), "0120");
+    CHECK(obd::gives({"7EA 06 41 00 00 00 00 00", "7E8 06 41 00 80 00 00 00"}, 0x01), "of two computers");
+    for (const auto& v : obd::engine_values()) { std::string o; CHECK(obd::refusal(v.command(), o).empty() && o == v.command(), "%s", v.name); }
+
     bool there = false;
     auto d = obd::troubles_of({"7E8 04 43 01 04 01", "7EA 02 43 00"}, there);
     CHECK(there && d.size() == 1 && d[0].code == "P0401" && d[0].from == "7E8", "a stored code");

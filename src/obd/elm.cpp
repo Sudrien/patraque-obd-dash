@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -154,6 +155,61 @@ std::optional<Battery> battery_of(const std::vector<std::string>& lines) {
     if (a > 0x4000 && a < 0xc000) a -= 0x8000;
     else if (a >= 0xc000) a -= 0x10000;
     return Battery{(b[2] << 8 | b[3]) / 64.0, a / 10.0};
+}
+
+std::string Value::command() const {
+    char s[8];
+    std::snprintf(s, sizeof s, "01%02X", pid);
+    return s;
+}
+
+const std::vector<Value>& engine_values() {
+    static const std::vector<Value> v = {
+        {0x0c, "Engine", "rpm", 0},       {0x0d, "Speed", "km/h", 0},         {0x05, "Coolant", "\u00b0C", 0},
+        {0x04, "Load", "%", 0},           {0x11, "Throttle", "%", 0},
+        {0x10, "Air flow", "g/s", 1},     {0x0e, "Timing", "\u00b0", 1},
+        {0x06, "Short trim", "%", 1},     {0x07, "Long trim", "%", 1},
+        {0x0f, "Intake air", "\u00b0C", 0}, {0x46, "Outside", "\u00b0C", 0},
+        {0x3c, "Catalyst", "\u00b0C", 0},  {0x5c, "Oil", "\u00b0C", 0},
+        {0x2f, "Fuel level", "%", 0},     {0x1f, "Run time", "min", 0},
+    };
+    return v;
+}
+
+std::optional<double> value_of(const std::vector<std::string>& lines, const Value& v) {
+    std::optional<double> r;
+    for (const auto& x : replies(lines)) {
+        const auto& b = x.bytes;
+        if (b.size() < 3 || b[0] != 0x41 || b[1] != v.pid) continue;
+        const double a = b[2];
+        const bool two = b.size() >= 4;
+        const double w = two ? b[2] << 8 | b[3] : 0;
+        std::optional<double> n;
+        /* SAE J1979's. */
+        switch (v.pid) {
+        case 0x04: case 0x11: case 0x2f: n = a * 100 / 255; break;
+        case 0x05: case 0x0f: case 0x46: case 0x5c: n = a - 40; break;
+        case 0x06: case 0x07: n = (a - 128) * 100 / 128; break;
+        case 0x0d: n = a; break;
+        case 0x0e: n = a / 2 - 64; break;
+        case 0x0c: if (two) n = w / 4; break;
+        case 0x10: if (two) n = w / 100; break;
+        case 0x1f: if (two) n = std::floor(w / 60); break;
+        case 0x3c: if (two) n = w / 10 - 40; break;
+        default: break;
+        }
+        if (n && (!r || x.from == "7E8")) r = n;
+    }
+    return r;
+}
+
+bool gives(const std::vector<std::string>& lines, uint8_t pid) {
+    const int from = (pid - 1) / 32 * 32, bit = (pid - 1) % 32;
+    for (const auto& r : replies(lines)) {
+        const auto& b = r.bytes;
+        if (b.size() >= 6 && b[0] == 0x41 && b[1] == from && b[static_cast<size_t>(2 + bit / 8)] >> (7 - bit % 8) & 1) return true;
+    }
+    return false;
 }
 
 std::vector<Trouble> troubles_of(const std::vector<std::string>& lines, bool& answered) {

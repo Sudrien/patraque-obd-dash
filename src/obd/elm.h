@@ -56,6 +56,21 @@ std::vector<double> blocks_of(const std::vector<std::string>& lines);
 std::vector<double> cells_of(const std::vector<std::string>& lines);
 std::vector<double> temperatures_of(const std::vector<std::string>& lines);
 
+/* Values of service 01, which any car since 2008 has some of. */
+struct Value {
+    uint8_t pid;
+    const char *name, *unit;
+    int digits;             /* after the point */
+    std::string command() const;
+};
+/* The engine page's: speed, turns and coolant, and then the rest. */
+const std::vector<Value>& engine_values();
+/* The engine's own answer (7E8) if there is one, else another computer's. */
+std::optional<double> value_of(const std::vector<std::string>& lines, const Value& v);
+/* From the answer to 0100, 0120 or 0140, whichever has `pid`: does any computer
+ * give it? */
+bool gives(const std::vector<std::string>& lines, uint8_t pid);
+
 struct Trouble {
     std::string code;       /* "P0A80", and "-1D" where the ECU says how it failed */
     std::string from;
